@@ -1,0 +1,7 @@
+---
+- name: Apply the monitoring role (run with --check by prepare.yml)
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - role: ppzxc.provisioning.monitoring

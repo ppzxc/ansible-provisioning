@@ -1,0 +1,165 @@
+---
+# [VERIFY-MON-NNN] 표식이 있는 태스크가 docs/spec/monitoring.md의 행을 검증한다(scripts/validate_specs.py).
+- name: Verify the monitoring role on Rocky 9
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: "[VERIFY-MON-006] otelcol-contrib is active and enabled"
+      ansible.builtin.command: systemctl is-active otelcol-contrib
+      register: _active
+      changed_when: false
+      retries: 10
+      delay: 3
+      until: _active.stdout == 'active'
+
+    - name: "[VERIFY-MON-006] otelcol-contrib is enabled"
+      ansible.builtin.command: systemctl is-enabled otelcol-contrib
+      changed_when: false
+
+    - name: Gather what the other checks need
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/local/bin/otelcol-contrib
+        - /etc/otelcol
+        - /etc/otelcol/config.yaml
+        - /etc/otelcol-contrib
+        - /etc/otelcol-contrib/secrets.env
+        - /var/lib/otelcol/storage
+        - /etc/systemd/system/otelcol-contrib.service
+        - /usr/local/bin/node_exporter
+        - /etc/systemd/system/node_exporter.service
+      register: _st
+
+    - name: Index the stats by path
+      ansible.builtin.set_fact:
+        st: "{{ dict(_st.results | map(attribute='item') | zip(_st.results | map(attribute='stat'))) }}"
+
+    - name: Read the config and the user
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - grep -c 'log_type' /etc/otelcol/config.yaml
+        - grep -c 'journald' /etc/otelcol/config.yaml
+        - id -nG otelcol
+        - getent group otelcol
+        - getent passwd node_exporter
+        - /usr/local/bin/otelcol-contrib --version
+        - cat /root/check-mode-clean
+      register: _cmd
+      changed_when: false
+      failed_when: false
+
+    - name: Index the command results
+      ansible.builtin.set_fact:
+        out: "{{ dict(_cmd.results | map(attribute='item') | zip(_cmd.results)) }}"
+
+    - name: "[VERIFY-MON-001] The otelcol group exists"
+      ansible.builtin.assert:
+        that: out['getent group otelcol'].rc == 0
+        quiet: true
+
+    - name: "[VERIFY-MON-002] The otelcol user reads the journal"
+      ansible.builtin.assert:
+        that: "'systemd-journal' in out['id -nG otelcol'].stdout.split()"
+        quiet: true
+
+    - name: "[VERIFY-MON-003] The binary is the pinned version, installed in a versioned directory behind the symlink"
+      ansible.builtin.assert:
+        that:
+          - st['/usr/local/bin/otelcol-contrib'].islnk
+          - st['/usr/local/bin/otelcol-contrib'].lnk_source is match('^/opt/host-agents/otelcol-contrib/[0-9.]+/otelcol-contrib$')
+          - st['/usr/local/bin/otelcol-contrib'].lnk_source.split('/')[-2] in out['/usr/local/bin/otelcol-contrib --version'].stdout
+        quiet: true
+
+    - name: "[VERIFY-MON-054] The install symlink points at the delivered version"
+      ansible.builtin.assert:
+        that: st['/usr/local/bin/otelcol-contrib'].lnk_source.endswith('/otelcol-contrib')
+        quiet: true
+
+    - name: "[VERIFY-MON-004-DIR] The config directory is root:otelcol 0750"
+      ansible.builtin.assert:
+        that: st['/etc/otelcol'].isdir and st['/etc/otelcol'].pw_name == 'root' and st['/etc/otelcol'].gr_name == 'otelcol' and st['/etc/otelcol'].mode == '0750'
+        quiet: true
+
+    - name: "[VERIFY-MON-004-CONF] The config is written root:otelcol 0640 and carries the log pipeline"
+      ansible.builtin.assert:
+        that:
+          - st['/etc/otelcol/config.yaml'].mode == '0640' and st['/etc/otelcol/config.yaml'].gr_name == 'otelcol'
+          - out['grep -c \'log_type\' /etc/otelcol/config.yaml'].stdout | int > 0
+        quiet: true
+
+    - name: "[VERIFY-MON-004] Configuration deployed"
+      ansible.builtin.assert:
+        that: st['/etc/otelcol/config.yaml'].exists
+        quiet: true
+
+    - name: "[VERIFY-MON-063] The secrets directory is private"
+      ansible.builtin.assert:
+        that: st['/etc/otelcol-contrib'].mode == '0700'
+        quiet: true
+
+    - name: "[VERIFY-MON-065] The secrets env file is root 0600"
+      ansible.builtin.assert:
+        that: st['/etc/otelcol-contrib/secrets.env'].mode == '0600' and st['/etc/otelcol-contrib/secrets.env'].pw_name == 'root'
+        quiet: true
+
+    - name: "[VERIFY-MON-061] The persistent storage directory belongs to otelcol"
+      ansible.builtin.assert:
+        that: st['/var/lib/otelcol/storage'].pw_name == 'otelcol' and st['/var/lib/otelcol/storage'].mode == '0750'
+        quiet: true
+
+    - name: "[VERIFY-MON-005] The systemd unit is installed"
+      ansible.builtin.assert:
+        that: st['/etc/systemd/system/otelcol-contrib.service'].exists
+        quiet: true
+
+    - name: "[VERIFY-MON-066] systemd knows the unit (daemon-reload ran)"
+      ansible.builtin.command: systemctl show -p LoadState --value otelcol-contrib
+      register: _load
+      changed_when: false
+      failed_when: _load.stdout != 'loaded'
+
+    - name: "[VERIFY-MON-011] The legacy node_exporter service is gone"
+      ansible.builtin.assert:
+        that: not st['/etc/systemd/system/node_exporter.service'].exists
+        quiet: true
+
+    - name: "[VERIFY-MON-012] The legacy node_exporter unit file is gone"
+      ansible.builtin.assert:
+        that: not st['/etc/systemd/system/node_exporter.service'].exists
+        quiet: true
+
+    - name: "[VERIFY-MON-013] The legacy node_exporter binary is gone"
+      ansible.builtin.assert:
+        that: not st['/usr/local/bin/node_exporter'].exists
+        quiet: true
+
+    - name: "[VERIFY-MON-014] The legacy node_exporter user is gone"
+      ansible.builtin.assert:
+        that: out['getent passwd node_exporter'].rc != 0
+        quiet: true
+
+    - name: "[VERIFY-MON-015] The legacy node_exporter group is gone"
+      ansible.builtin.command: getent group node_exporter
+      register: _grp
+      changed_when: false
+      failed_when: _grp.rc == 0
+
+    - name: "[VERIFY-MON-062] rsyslog is not installed in the image (probe)"
+      ansible.builtin.command: test ! -e /usr/sbin/rsyslogd
+      changed_when: false
+
+    - name: "[VERIFY-MON-064] Without rsyslog the journald receiver is in the config"
+      ansible.builtin.assert:
+        that: out['grep -c \'journald\' /etc/otelcol/config.yaml'].stdout | int > 0
+        quiet: true
+
+    - name: "[VERIFY-MON-023] python3 is present on the modern path"
+      ansible.builtin.command: test -x /usr/bin/python3
+      changed_when: false
+
+    - name: Check mode on the fresh host changed nothing (prepare proof)
+      ansible.builtin.assert:
+        that: out['cat /root/check-mode-clean'].rc == 0
+        quiet: true

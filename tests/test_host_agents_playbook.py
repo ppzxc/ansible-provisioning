@@ -53,7 +53,8 @@ def _clone_host(fake, name, secrets=SECRETS, agents=None):
 
 def _inventory(tmp_path, hosts, excluded=(), others=(), source="openbao", local_docs=None):
     """servers 그룹(hosts), host_agents_excluded 그룹, servers 밖 호스트(others)."""
-    base = {"ansible_connection": "local"}
+    # 로컬 연결의 시험 호스트는 이 머신이다: sudo 없이 돌고(become 끔), 변경 단계는 tags=always로 건너뛴다(run_entry).
+    base = {"ansible_connection": "local", "ansible_become": False}
     flag = {"host_agents_openbao": {}} if source == "openbao" else {}
 
     def host_vars(h):
@@ -75,12 +76,12 @@ def _inventory(tmp_path, hosts, excluded=(), others=(), source="openbao", local_
 
 
 def run_entry(
-    tmp_path, fake, inventory, target=None, extra_vars=None, check=False, disable_cleanup_callback=False, tags=None
+    tmp_path, fake, inventory, target=None, extra_vars=None, check=False, disable_cleanup_callback=False, tags=None, ssh_rc=0
 ):
     """host_agents.yml 다음에 입력 객체를 덤프하는 플레이를 붙여 돌린다. (결과, 호스트별 덤프)."""
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    _stub(bindir / "ssh", 'printf "%s\\n" "$*" >> "$STUB_SSH_LOG"\nexit 0\n')
+    _stub(bindir / "ssh", f'printf "%s\\n" "$*" >> "$STUB_SSH_LOG"\nexit {ssh_rc}\n')
     tmpdir = tmp_path / "tmp"
     tmpdir.mkdir(exist_ok=True)
     wrapper = tmp_path / "wrapper.yml"
@@ -126,8 +127,8 @@ def run_entry(
         cmd += ["-e", json.dumps({"target_hosts": target})]  # JSON이라 공백이 든 값도 한 값이다
     if check:
         cmd.append("--check")
-    if tags:
-        cmd += ["--tags", tags]
+    # 입력 해석·프로브(always)만 돌린다: 설치·설정 단계가 이 머신에 otelcol을 깔지 않게 한다(그 단계는 molecule과 정적 시험이 본다).
+    cmd += ["--tags", tags or "always"]
     for k, v in (extra_vars or {}).items():
         cmd += ["-e", json.dumps({k: v})]
     res = subprocess.run(

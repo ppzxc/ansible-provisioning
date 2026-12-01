@@ -44,3 +44,13 @@ def test_each_missing_leg_is_reported(tmp_path: Path) -> None:
     assert "MISSING IN DOCS] MON-003" in text
     assert "NO VERIFY] MON-001" in text
     assert "UNKNOWN VERIFY] MON-009" in text
+
+
+def test_a_suffixed_id_is_matched_one_to_one(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        "| `MON-004-CONF` | `Deploy it` | x |\n",
+        '- name: "[MON-004-CONF] Deploy it"\n',
+        f'{MARK}("MON-004-CONF")\n',
+    )
+    assert validate(root) == []

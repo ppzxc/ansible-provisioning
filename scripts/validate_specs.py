@@ -7,7 +7,7 @@
      (태스크가 없는 규칙은 둘째 칸이 설명인 "규칙 행"으로 적고, 태스크 대신 검증만 요구한다)
   3. 검증      molecule/*/verify.yml 의 [VERIFY-ABC-001]  또는  tests/**/*.py 의 @pytest.mark.spec("ABC-001")
 
-Spec ID 형식: 대문자로 시작하는 영역 접두어 + '-' + 숫자 세 자리(예: RUN-001, IDN-010, KIS-101).
+Spec ID 형식: 대문자로 시작하는 영역 접두어 + '-' + 숫자 세 자리, 선택적으로 -대문자 접미(예: RUN-001, KIS-101, MON-004-CONF).
 
     uv run python scripts/validate_specs.py
 """
@@ -18,7 +18,7 @@ import re
 import sys
 from pathlib import Path
 
-SPEC_ID = r"[A-Z][A-Z0-9]*-\d{3}"
+SPEC_ID = r"[A-Z][A-Z0-9]*-\d{3}(?:-[A-Z]+)?"
 DOC_ROW = re.compile(rf"^\|\s*`({SPEC_ID})`\s*\|\s*`([^`]+)`\s*\|")
 # 태스크가 없는 순수 규칙·플러그인 행: 둘째 칸이 백틱 없는 설명. 태스크 이름이 없으므로 검증 테스트만 1:1로 요구한다.
 RULE_ROW = re.compile(rf"^\|\s*`({SPEC_ID})`\s*\|\s*([^`|\s][^|]*?)\s*\|")

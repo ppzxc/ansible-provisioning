@@ -1,0 +1,87 @@
+---
+# 1) 옛 node_exporter를 심는다(MON-011~015가 지우는 것).
+# 2) 새 호스트에 --check로 롤을 적용해도 호스트가 바뀌지 않음을 확인하고, 그 증거 파일을 남긴다(verify가 읽는다).
+- name: Seed the legacy state and prove that check mode changes nothing
+  hosts: all
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Create the legacy node_exporter user and group
+      ansible.builtin.user:
+        name: node_exporter
+        system: true
+        shell: /sbin/nologin
+
+    - name: Seed the legacy node_exporter binary and unit
+      ansible.builtin.copy:
+        content: "legacy\n"
+        dest: "{{ item }}"
+        mode: "0644"
+      loop:
+        - /usr/local/bin/node_exporter
+        - /etc/systemd/system/node_exporter.service
+
+# ansible_check_mode 매직 변수는 CLI의 --check에서만 참이다(플레이 check_mode 키워드·include_role apply는 바꾸지 않는다).
+# 그래서 같은 인벤토리로 ansible-playbook --check --diff를 따로 돌린다.
+- name: Apply the role with ansible-playbook --check --diff
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Run check_run.yml in check mode against the instance
+      ansible.builtin.command:
+        argv:
+          - ansible-playbook
+          - --inventory
+          - "{{ lookup('env', 'MOLECULE_INVENTORY_FILE') }}"
+          - --check
+          - --diff
+          - "{{ playbook_dir }}/check_run.yml"
+      environment:
+        ANSIBLE_CONFIG: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/ansible.cfg"
+      register: _chk
+      changed_when: false
+      failed_when: false
+
+    - name: Fail with the nested output when the check run failed
+      ansible.builtin.assert:
+        that: _chk.rc == 0
+        fail_msg: "{{ _chk.stdout_lines[-40:] | join('\n') }}"
+        quiet: true
+
+- name: Prove that check mode changed nothing
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look for anything the check run may have created
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /opt/host-agents
+        - /etc/otelcol
+        - /etc/otelcol-contrib
+        - /var/lib/otelcol
+        - /etc/systemd/system/otelcol-contrib.service
+        - /usr/local/bin/otelcol-contrib
+      register: _created
+
+    - name: Look up the otelcol user
+      ansible.builtin.getent:
+        database: passwd
+        key: otelcol
+      failed_when: false
+      register: _user
+
+    - name: Assert that check mode left the host untouched
+      ansible.builtin.assert:
+        that:
+          - _created.results | selectattr('stat.exists') | list | length == 0
+          - _user.ansible_facts.getent_passwd is not defined or _user.ansible_facts.getent_passwd | length == 0
+        quiet: true
+
+    - name: Record the proof for verify
+      ansible.builtin.copy:
+        content: "check mode changed nothing\n"
+        dest: /root/check-mode-clean
+        mode: "0644"

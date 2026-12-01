@@ -64,3 +64,21 @@ jobs:
           uv run python --version
           uv run ansible --version | head -1
       - run: uv run pytest -n 4 --timeout=900 --durations=10
+
+  # molecule: systemd 컨테이너(Docker)에 롤을 적용한다. 시나리오마다 한 잡. 컨트롤러가 고정 버전 바이너리를 GitHub에서 받는다.
+  molecule:
+    name: molecule (${{ matrix.scenario }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [monitoring, service_address_pin]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --all-groups
+      - run: uv run ansible-galaxy collection install -r collections/requirements.yml -p collections
+      - run: uv run molecule test -s ${{ matrix.scenario }}

@@ -191,7 +191,7 @@
             owner: root
             group: "{{ otelcol_group }}"
             mode: '0640'
-            validate: "{{ host_agents_install_root }}/otelcol-contrib/{{ host_agents_versions['default'].otelcol_contrib }}/otelcol-contrib validate --config=%s"
+            validate: "{{ host_agents_install_root }}/otelcol-contrib/{{ host_agents_versions.default.otelcol_contrib }}/otelcol-contrib validate --config=%s"
           notify: Restart otelcol-contrib
 
 
