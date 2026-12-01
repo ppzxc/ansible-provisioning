@@ -1,5 +1,5 @@
 ---
-# 두 호스트(modern, Backup Only) 모두에서: 블록 생성(converge가 했다) -> 주소 변경 -> 도달 실패 -> 삭제 -> 선언 없음.
+# 두 호스트 모두에서: 블록 생성(converge가 했다) -> 주소 변경 -> 도달 실패 -> 삭제 -> 선언 없음.
 # 반복 적용이 아무것도 바꾸지 않음은 mtime으로 본다(blockinfile은 바뀔 때만 쓴다).
 - name: Verify the Service Address Pin
   hosts: all

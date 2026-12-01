@@ -16,7 +16,7 @@ from typing import Any
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_required import openbao_required_gaps
 
 REQUIRED_KEYS = ("ingest_token", "rustfs_access_key", "rustfs_secret_key", "restic_password")
-OTEL_ONLY_KEYS = ("ingest_token",)  # otelcol을 설치하는 호스트에서만 필요하다(Host Agents Backup Only는 건너뛴다)
+OTEL_ONLY_KEYS = ("ingest_token",)  # 수집 단계(enable_otelcol)가 켜진 호스트에서만 필요하다
 LOG_STREAMS = ("security_logs", "system_logs", "app_logs")
 
 # 글롭 의미(문자 클래스, 중괄호)를 옮기지 않는 문자와 수집기 표현식에 실린 따옴표·역슬래시는 앞에서 거절한다.
@@ -211,7 +211,7 @@ def resolve_inputs(  # noqa: PLR0912, PLR0917 - Jinja 필터 인자는 위치 �
 
     ``{'errors': [...], ...병합 결과...}``를 돌려준다. 병합 결과에는 비밀 값이 없다. 필수 키 누락과 ``security_logs`` 경로·
     필수 백업 경로를 겨냥한 제외는 오류다(fail-closed: 호출자가 호스트를 바꾸기 전에 실패시킨다). ``otel_enabled``가
-    false(Host Agents Backup Only)면 otelcol 전용 키는 요구하지 않는다.
+    false(수집 단계 스위치 꺼짐)면 otelcol 전용 키는 요구하지 않는다.
     """
     kv = _flatten(agents, secrets)
     errors: list[str] = []

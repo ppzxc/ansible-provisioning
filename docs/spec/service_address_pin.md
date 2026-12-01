@@ -3,7 +3,7 @@
 운영자가 호스트·그룹 변수 `host_agents_service_address_pins`(Service 이름별 주소 목록 `[{name, address}]`)로 "이 Service 이름은 이 내부 주소"를
 선언하면, 그 호스트의 hosts 파일(`/etc/hosts`)에 고유 마커 블록 하나를 쓴다. Service URL과 TLS 인증서 이름은 바꾸지 않는다.
 롤 `service_address_pin`은 `monitoring` 롤이 Host Agents 입력을 해석한 직후, otelcol·restic 설정보다 먼저 돈다.
-`agents_install`·`agents_config`·`backup` 태그에 속하고 Host Agents Backup Only 호스트도 대상이다(백업이 RustFS 이름을 쓰므로).
+`agents_install`·`agents_config`·`backup` 태그에 속한다(백업이 RustFS 이름을 쓰므로 수집 단계와 무관하게 적용된다).
 에이전트는 이름을 연결마다 다시 풀므로 블록이 바뀌어도 재기동하지 않는다.
 
 기본값은 빈 목록이다. 빈 목록(선언 없음)은 hosts 파일에 블록이 없으면 파일을 전혀 건드리지 않고(소유·권한도 안 바꾼다), 블록이 있으면 지운다.
@@ -33,7 +33,7 @@
 | `PIN-014` | 선언이 없는 호스트의 hosts 파일은 내용·권한·mtime이 그대로다 | `tests/test_service_address_pin.py` |
 | `PIN-015` | 블록 생성·선언 변경·삭제가 동작하고 블록 밖 줄은 그대로이며 두 번째 실행은 변경 0건이다 | `tests/test_service_address_pin.py` |
 | `PIN-016` | 점검 실행(`--check --diff`)은 바뀔 블록만 보여 주고 아무것도 쓰지 않는다 | `tests/test_service_address_pin.py` |
-| `PIN-017` | 세 태그(`agents_install`·`agents_config`·`backup`) 실행 모두와 Backup Only 호스트에서 적용된다 | `tests/test_service_address_pin.py` |
+| `PIN-017` | 세 태그(`agents_install`·`agents_config`·`backup`) 실행 모두에서, 모든 대상 호스트에 적용된다 | `tests/test_service_address_pin.py` |
 | `PIN-018` | 그 밖의 태그(예 raid) 실행은 hosts 파일을 건드리지 않는다 | `tests/test_service_address_pin.py` |
 | `PIN-007` | CentOS 6/7 raw 경로가 쓰는 hosts 파일 전체 내용은 modern `blockinfile`과 같다: 블록이 있으면 제자리 교체, 없으면 끝에 추가, 선언이 비면 삭제하고 블록 밖 줄은 그대로다 | `tests/test_service_address_pin_rules.py` |
 | `PIN-030` | raw 경로가 modern과 같은 블록(`0644`)을 쓰고, 변경·삭제가 동작하며, 두 번째 실행은 변경 0건이다. 도달 확인은 호스트의 curl이 한다 | `tests/test_service_address_pin.py` |

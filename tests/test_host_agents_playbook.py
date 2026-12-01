@@ -10,7 +10,6 @@ import os
 import re
 
 import pytest
-import yaml
 from _entry_harness import SECRETS, clone_host, entry_inventory, run_entry
 
 KEY_GLOB = "*_bao_*_key*"
@@ -51,9 +50,9 @@ def test_targets_are_target_hosts_within_servers_minus_the_excluded_even_for_com
     assert res.returncode == 0, res.stdout + res.stderr
     assert recap_hosts(res) == {"host-n1", "host-n3"}
     assert set(out) == {"host-n1", "host-n3"}
-    # 제외·servers 밖 호스트의 문서는 접속 해석 단계에서도 읽지 않는다.
-    read_docs = {r.doc for r in servers.reads()}
-    assert not {d for d in read_docs if "host-n2" in d or "host-lb1" in d}, read_docs
+    # 제외·servers 밖 호스트는 대상 해석(Asset 문서 하나)에서만 읽는다: 접속 해석·입력 해석은 그 호스트의 Endpoint·Credential·비밀을 읽지 않는다.
+    read_docs = {r.doc for r in servers.reads() if r.doc}
+    assert not {d for d in read_docs if ("host-n2" in d or "host-lb1" in d) and d.count("/") > 1}, read_docs
 
 
 @pytest.mark.spec("HAG-002")
@@ -73,6 +72,74 @@ def test_hosts_run_one_quarter_at_a_time_so_a_failing_first_batch_stops_the_rest
     assert res.returncode != 0 and out == {}
     agents_reads = [r.doc for r in servers.reads() if r.doc and r.doc.endswith("/agents")]
     assert agents_reads == ["assets/host-n1/agents"], agents_reads
+
+
+# --- 대상 해석: OpenBao Asset 문서의 host_agents (HAG-005~009) ------------------------------------------------------------
+
+
+@pytest.mark.spec("HAG-005")
+def test_an_openbao_only_host_with_enabled_true_is_a_target_and_enabled_false_beats_the_inventory(tmp_path, servers):
+    clone_host(servers, "host-o1", host_agents={"enabled": True})  # 인벤토리에 없다
+    clone_host(servers, "host-n3", host_agents={"enabled": False})  # 인벤토리는 servers다
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n3"])
+    res, out = run_entry(tmp_path, servers, inv, target="all")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert recap_hosts(res) == {
+        "host-n1",
+        "host-o1",
+    }  # host-n1은 객체가 없어 인벤토리 규칙, host-o1은 OpenBao, host-n3은 제외
+    assert set(out) == {"host-n1", "host-o1"}
+    assert not [
+        r.doc for r in servers.reads() if r.doc and r.doc.startswith("assets/host-n3/") and r.doc != "assets/host-n3"
+    ]
+
+
+@pytest.mark.spec("HAG-006")
+def test_the_extra_variable_roster_beats_openbao_and_the_inventory(tmp_path, servers):
+    clone_host(servers, "host-n2", host_agents={"enabled": False})
+    clone_host(servers, "host-n3", host_agents={"enabled": True})
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n2", "host-n3"], excluded=["host-n1"])
+    env = {"host-n2": {"enabled": True}, "host-n3": {"enabled": False}}
+    res, out = run_entry(tmp_path, servers, inv, target="servers", extra_vars={"host_agents_roster": env})
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert set(out) == {
+        "host-n2"
+    }  # host-n1은 인벤토리 제외(문서 없음), host-n2는 env가 OpenBao를 이김, host-n3은 env가 끈다
+
+
+@pytest.mark.spec("HAG-006")
+def test_the_tcpcheck_roster_reaches_every_target_with_the_same_precedence(tmp_path, servers):
+    clone_host(servers, "host-n1", host_agents={"enabled": True, "tcpcheck": False})
+    clone_host(servers, "host-n2", host_agents={"enabled": True})
+    clone_host(servers, "host-n3", host_agents={"enabled": False})
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n2", "host-n3", "host-n4"])
+    res, out = run_entry(
+        tmp_path, servers, inv, target="host-n1,host-n2", extra_vars={"host_agents_tcpcheck_excluded": ["host-n4"]}
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    # 로스터는 실행 범위(target_hosts)와 무관하다: 전체에서 enabled이면서 tcpcheck인 호스트(host-n1은 tcpcheck:false, host-n3은 꺼짐, host-n4는 env)
+    assert out["host-n1"]["tcpcheck_roster"] == ["host-n2"] == out["host-n2"]["tcpcheck_roster"]
+
+
+@pytest.mark.spec("HAG-009")
+def test_no_selected_host_fails_before_any_host_is_touched(tmp_path, servers):
+    clone_host(servers, "host-n2", host_agents={"enabled": False})
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n2"], excluded=["host-n1"])
+    res, out = run_entry(tmp_path, servers, inv, target="host-n1,host-n2,host-nx")
+    text = res.stdout + res.stderr
+    assert res.returncode != 0 and "HAG-009" in text and out == {}
+    assert "host-nx" in text  # 건너뛴 호스트를 이름으로 알려 준다
+    assert not (tmp_path / "ssh.log").exists()
+
+
+@pytest.mark.spec("HAG-005")
+def test_local_mode_decides_by_the_inventory_and_never_reads_openbao(tmp_path, fake_openbao):
+    clone_host(fake_openbao, "host-n1")
+    docs = {"host-n1": _local_docs()}
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n2"], excluded=["host-n2"], source="local", local_docs=docs)
+    res, out = run_entry(tmp_path, fake_openbao, inv, target="servers")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert set(out) == {"host-n1"} and fake_openbao.requests == []
 
 
 # --- 접속 해석 -------------------------------------------------------------------------------------------------------
@@ -205,13 +272,11 @@ def test_a_missing_shared_service_document_fails_the_host(tmp_path, fake_openbao
 
 
 @pytest.mark.spec("MON-033")
-def test_a_backup_only_host_does_not_need_the_collection_token(tmp_path, fake_openbao):
+def test_the_collection_token_is_not_required_while_the_collector_stage_is_off(tmp_path, fake_openbao):
+    """수집 단계 스위치(enable_otelcol)가 꺼지면(진입점 시험의 기본) 수집 토큰을 요구하지 않는다."""
     no_token = {k: v for k, v in SECRETS.items() if k != "ingest_token"}
     clone_host(fake_openbao, "host-n1", secrets=no_token)
     inv = entry_inventory(tmp_path, ["host-n1"])
-    inv_data = yaml.safe_load(inv.read_text())
-    inv_data["all"]["children"]["host_agents_backup_only"] = {"hosts": {"host-n1": {}}}
-    inv.write_text(yaml.safe_dump(inv_data))
     res, out = run_entry(tmp_path, fake_openbao, inv, target="host-n1")
     assert res.returncode == 0, res.stdout + res.stderr
     assert out["host-n1"]["secrets"] == no_token

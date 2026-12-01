@@ -30,16 +30,19 @@ SECRETS = {
     "restic_password": "fake-restic-0006",
 }
 DUMP = (
-    "{{ {'inputs': host_agents_inputs, 'secrets': host_agents_secrets, 'services': host_agents_services} | to_json }}"
+    "{{ {'inputs': host_agents_inputs, 'secrets': host_agents_secrets, 'services': host_agents_services,"
+    " 'tcpcheck_roster': otel_tcpcheck_roster} | to_json }}"
 )
 
 
-def clone_host(fake, name, secrets=SECRETS, agents=None):
-    """host-a(키 로그인 identity, sudo)와 같은 접속 문서·에이전트 비밀을 `name`으로 올린다."""
+def clone_host(fake, name, secrets=SECRETS, agents=None, host_agents=None):
+    """host-a(키 로그인 identity, sudo)와 같은 접속 문서·에이전트 비밀을 `name`으로 올린다. `host_agents`는 Asset 문서의 적용 여부 절."""
     asset = copy.deepcopy(fake.get("inventory", "assets/host-a")[0])
     asset.pop("agents", None)
     if agents:
         asset["agents"] = agents
+    if host_agents is not None:
+        asset["host_agents"] = host_agents
     fake.set("inventory", f"assets/{name}", asset)
     fake.set("inventory", f"assets/{name}/endpoints", fake.get("inventory", "assets/host-a/endpoints")[0])
     for cred in ("admin01", "root"):
@@ -51,22 +54,26 @@ def clone_host(fake, name, secrets=SECRETS, agents=None):
 
 
 def entry_inventory(tmp_path, hosts, *, excluded=(), others=(), source="openbao", local_docs=None):
-    """servers 그룹(hosts), host_agents_excluded 그룹, servers 밖 호스트(others)."""
-    # 로컬 연결의 시험 호스트는 이 머신이다: sudo 없이 돌고(become 끔), 변경 단계는 tags=always로 건너뛴다(run_entry).
-    base = {"ansible_connection": "local", "ansible_become": False}
-    flag = {"host_agents_openbao": {}} if source == "openbao" else {}
+    """servers 그룹(hosts), host_agents_excluded 그룹, servers 밖 호스트(others).
+
+    운영 인벤토리처럼 `host_agents_openbao`는 all 변수다(인벤토리에 없고 OpenBao에만 있는 호스트도 같은 모드로 돈다).
+    로컬 연결의 시험 호스트는 이 머신이다: sudo 없이 돌고(become 끔), 변경 단계는 tags=always로 건너뛴다(run_entry).
+    """
+    all_vars = {"ansible_connection": "local", "ansible_become": False}
+    if source == "openbao":
+        all_vars["host_agents_openbao"] = {}
 
     def host_vars(h):
-        extra = {"host_agents_local_docs": (local_docs or {}).get(h, {})} if source == "local" else {}
-        return {**base, **flag, **extra}
+        return {"host_agents_local_docs": (local_docs or {}).get(h, {})} if source == "local" else {}
 
     inv = {
         "all": {
+            "vars": all_vars,
             "children": {
                 "servers": {"hosts": {h: host_vars(h) for h in hosts}},
                 "host_agents_excluded": {"hosts": {h: {} for h in excluded}},
                 "loadbalancers": {"hosts": {h: host_vars(h) for h in others}},
-            }
+            },
         }
     }
     path = tmp_path / "inv.yml"
@@ -97,7 +104,7 @@ def run_entry(
             [
                 {"ansible.builtin.import_playbook": str(ENTRY)},
                 {
-                    "hosts": "{{ target_hosts | regex_replace('\\s*,\\s*', ':') }}:&servers:!host_agents_excluded",
+                    "hosts": "host_agents_targets",
                     "gather_facts": False,
                     "connection": "local",
                     "tasks": [

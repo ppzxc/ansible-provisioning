@@ -1,6 +1,6 @@
 ---
 # host_agents.yml의 적용 플레이와 같은 순서: monitoring(프로브·입력 해석)이 먼저, 그 다음 backup.
-- name: Apply the backup agent to a Backup Only host
+- name: Apply the backup agent (collector stage off)
   hosts: all
   become: true
   gather_facts: false

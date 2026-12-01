@@ -14,8 +14,8 @@
 ## 태그와 실행 규칙
 
 - `agents_install`: 설치(바이너리 전달, 사용자·디렉터리, 유닛, symlink 전환, 서비스 기동). `agents_config`: 설정·시크릿 파일만 다시 쓴다(바이너리 설치 없음). `otel`: 둘 다.
-- 프로브와 입력 해석은 `always`라 `--tags` 실행에서도 먼저 돈다. 모든 otel 블록은 `enable_otelcol`(Host Agents Backup Only 그룹이 아닐 때)과 `host_agents_os_path == 'modern'`이 조건이라
-  Backup Only 호스트에서는 모두 건너뛰고 수집 토큰(`ingest_token`)도 요구하지 않는다.
+- 프로브와 입력 해석은 `always`라 `--tags` 실행에서도 먼저 돈다. 모든 otel 블록은 `enable_otelcol`(기본 true)과 `host_agents_os_path == 'modern'`이 조건이다. 대상 호스트는 수집과 백업을 모두 받으므로(부분 설치 없음)
+  `enable_otelcol`은 시험·molecule이 수집 단계만 끌 때 쓰는 스위치이고, 꺼지면 모든 otel 블록을 건너뛰고 수집 토큰(`ingest_token`)도 요구하지 않는다.
 - 설정 파일은 새 바이너리의 `validate`를 통과한 뒤에만 쓰이고(`MON-004-CONF`), symlink 전환(`MON-054`)과 재시작 핸들러는 그 뒤다. 재시작은 핸들러 한 번이다.
 - 로컬 인벤토리 모드(변수 `host_agents_openbao` 없음)에서는 접속 해석 플레이가 돌지 않으므로 `MON-020`(프로비저닝 확인)을 건너뛰고 인벤토리 접속을 그대로 믿는다.
 
@@ -78,7 +78,7 @@ python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 
 
 변수 `host_agents_o2_health_checker`(기본 빈 값, 호스트명 하나)가 가리키는 **검사하는 쪽 호스트에만** 붙는다. 비어 있으면 어느 호스트에도 붙지 않는다.
 
-- `tcp_check`(서버 도달성) 대상은 로스터 전체(`servers` 그룹에서 `tcpcheck_excluded`·`host_agents_excluded` 그룹과 변수 `host_agents_tcpcheck_excluded`를 뺀 것)의 ssh Endpoint
+- `tcp_check`(서버 도달성) 대상은 로스터 전체(호스트별 `enabled`이면서 `tcpcheck`인 호스트, 우선순위는 env > OpenBao Asset 문서 `host_agents.tcpcheck` > 인벤토리 그룹 `tcpcheck_excluded`, 기본 포함 — `HAG-006`)의 ssh Endpoint
   (`inventory/assets/<관리번호>/endpoints`의 `ssh` 주소·포트)로 만든다. 실행 범위(`target_hosts`)와 무관하다: 한 대만 돌려도 목록은 전체다. Endpoint 문서가 없는 호스트는 경고와 함께
   빠지고 22나 호스트명으로 짐작하지 않는다. 문서는 있는데 `ssh`가 없거나 주소·포트가 잘못되면, 또 OpenBao 조회가 실패하면(403 등) 그 자리에서 중단한다.
   `via` Endpoint는 주소를 그대로 쓴다(해석하지 않는다).
