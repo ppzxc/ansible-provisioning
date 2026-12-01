@@ -107,6 +107,8 @@ def play(tmp_path, tasks, extra, *, check=False, tags=None, path_env=None, handl
                         "ansible_host": "127.0.0.1",
                         "ansible_port": 2222,
                         "ansible_ssh_private_key_file": "/tmp/secret-key-path",
+                        # main.yml 이 role_path 를 이 이름으로 넘긴다. 태스크 파일을 직접 돌리는 시험도 같은 값을 준다.
+                        "_monitoring_role_path": str(MON),
                     },
                     "tasks": tasks,
                     "handlers": handlers or [],
