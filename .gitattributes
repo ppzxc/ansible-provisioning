@@ -1,0 +1,2 @@
+# 체크아웃 환경과 무관하게 LF로 둔다.
+* text=auto eol=lf

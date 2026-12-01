@@ -1,0 +1,6 @@
+---
+# 진입점: 용도별 playbook(playbooks/*.yml)을 모은다. 용도를 추가하면 여기에 import 한 줄을 더한다.
+#   uv run ansible-playbook site.yml                              # 전체
+#   uv run ansible-playbook playbooks/monitoring.yml -l <패턴>    # 한 용도만
+- name: Provision monitoring
+  ansible.builtin.import_playbook: playbooks/monitoring.yml

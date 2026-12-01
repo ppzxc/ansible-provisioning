@@ -1,0 +1,7 @@
+---
+# 외부 컬렉션. 설치: `uv run ansible-galaxy collection install -r collections/requirements.yml -p collections`
+collections:
+  - name: ansible.posix
+    version: 2.1.0
+  - name: community.general
+    version: 14.0.1

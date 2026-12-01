@@ -1,0 +1,14 @@
+---
+# 인접 컬렉션(playbook 프로젝트 안). Galaxy에 배포하지 않는다.
+namespace: "ppzxc"
+name: "provisioning"
+readme: README.md
+version: 0.1.0
+authors:
+  - ppzxc
+description: 서버 프로비저닝 롤(otelcol, restic …)
+license: ["GPL-3.0-or-later"]
+tags: ["provisioning", "monitoring", "backup"]
+repository: https://github.com/ppzxc/ansible-provisioning
+build_ignore:
+  - "**/__pycache__"

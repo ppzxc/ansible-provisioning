@@ -1,0 +1,9 @@
+---
+# 모니터링 프로비저닝: otelcol(수집기), restic(백업). 대상은 monitoring 그룹.
+- name: Provision monitoring agents
+  hosts: monitoring
+  become: true
+  gather_facts: true
+  roles:
+    - role: ppzxc.provisioning.otelcol
+    - role: ppzxc.provisioning.restic

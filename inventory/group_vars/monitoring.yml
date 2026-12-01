@@ -1,0 +1,2 @@
+---
+# monitoring 그룹 변수(otelcol·restic). 시크릿은 환경 변수·vault로만 준다.

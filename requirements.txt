@@ -1,0 +1,2 @@
+# 러너(uv 없이 pip로 설치하는 곳) 실행 의존성. 개발·테스트 도구는 pyproject.toml(uv)에 있다.
+ansible-core==2.21.4

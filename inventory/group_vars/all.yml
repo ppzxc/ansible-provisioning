@@ -1,0 +1,3 @@
+---
+# 모든 용도 공통 변수. 용도별 변수는 group_vars/<그룹>.yml, 호스트별은 host_vars/<호스트>.yml.
+# 변수 이름공간: provisioning_<롤>_* (예: provisioning_otelcol_version).

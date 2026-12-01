@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.py[cod]
+.logs/
+*.retry
+*.vault
+.env
+output/
+# 외부 컬렉션은 collections/requirements.yml로 설치한다. 우리 컬렉션(ppzxc/provisioning)만 추적한다.
+collections/*
+!collections/ansible_collections
+!collections/requirements.yml
+collections/ansible_collections/*
+!collections/ansible_collections/ppzxc
+collections/ansible_collections/ppzxc/*
+!collections/ansible_collections/ppzxc/provisioning
