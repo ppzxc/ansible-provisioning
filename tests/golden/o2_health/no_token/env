@@ -1,0 +1,6 @@
+# Ansible managed — 시크릿 전용 (mode 0600). openobserve-health-check가 읽는다.
+O2_HEALTH_URL=https://o2.example.com:5080/healthz
+O2_HEALTH_CA_FILE=''
+O2_HEALTH_STATE_DIR=/var/lib/openobserve-health
+O2_HEALTH_RENOTIFY_MINUTES=60
+O2_WEBHOOK_URL=https://hook.example.com/notify-0001

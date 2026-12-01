@@ -20,6 +20,7 @@ from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_pro
     parse_os_probe,
     resource_attributes,
 )
+from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_tcpcheck import tcpcheck_targets
 
 
 def warn(msg: Any) -> str:
@@ -45,4 +46,5 @@ class FilterModule:
             "host_agents_glob_regex": glob_regex,
             "host_agents_resource_attributes": resource_attributes,
             "host_agents_warn": warn,
+            "host_agents_tcpcheck_targets": tcpcheck_targets,
         }

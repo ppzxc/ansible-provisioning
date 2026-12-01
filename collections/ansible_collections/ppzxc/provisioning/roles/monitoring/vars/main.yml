@@ -73,6 +73,8 @@ host_agents_log_streams: [security_logs, system_logs, app_logs, backup_logs, hos
 # 출처가 로컬 인벤토리 변수(host_agents_local_docs)여도 같은 패턴 이름을 키로 쓴다.
 monitoring_openbao_required:
   "inventory/assets/+": [description]
+  "inventory/assets/+/endpoints": []
   "secrets/assets/+/agents": [rustfs_access_key, rustfs_secret_key, restic_password]
   "inventory/services/openobserve": [url]
   "inventory/services/rustfs": [url]
+  "secrets/services/alert/notify": [url]

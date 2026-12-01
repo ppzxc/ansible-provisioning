@@ -28,7 +28,7 @@ VERSIONS = {"0.119.0": ("OTELCOL_BIN_0_119_0", "legacy_el6"), "0.161.0": ("OTELC
 INFO, INFO2, WARN, ERROR, FATAL, DEBUG, TRACE = 9, 10, 13, 17, 21, 5, 1
 UNSET, DEBUG2 = 0, 6
 
-SYSLOG_OK = "Mar  5 10:11:12 host1 sshd[1234]: Accepted publickey for root from 10.0.0.1 port 22 ssh2"
+SYSLOG_OK = "Mar  5 10:11:12 host1 sshd[1234]: Accepted publickey for root from 192.0.2.1 port 22 ssh2"
 SYSLOG_NOPID = "Jan  2 00:00:01 host1 kernel: [    0.000000] Linux version 5.14"
 SYSLOG_BAD = ["garbage line without any format", "Foo 99 99:99:99 host1 sshd[1]: not a month", ""]
 # (path inside the fake /var/log, [(line, expected), ...]); expected = attributes subset, severity, local time
@@ -40,7 +40,7 @@ CASES = {
                 attrs={
                     "process.executable.name": "sshd",
                     "process.pid": "1234",
-                    "message": "Accepted publickey for root from 10.0.0.1 port 22 ssh2",
+                    "message": "Accepted publickey for root from 192.0.2.1 port 22 ssh2",
                 },
                 local=(3, 5, 10, 11, 12),
                 sev=0,
@@ -83,15 +83,15 @@ CASES = {
     ],
     "fail2ban.log": [
         (
-            "2024-03-05 10:11:12,345 fail2ban.actions        [1234]: NOTICE  [sshd] Ban 1.2.3.4",
+            "2024-03-05 10:11:12,345 fail2ban.actions        [1234]: NOTICE  [sshd] Ban 192.0.2.4",
             dict(
-                attrs={"component": "fail2ban.actions", "process.pid": "1234", "message": "[sshd] Ban 1.2.3.4"},
+                attrs={"component": "fail2ban.actions", "process.pid": "1234", "message": "[sshd] Ban 192.0.2.4"},
                 local=(2024, 3, 5, 10, 11, 12),
                 sev=INFO2,
             ),
         ),
         (
-            "2024-03-05 10:11:13,001 fail2ban.filter         [1234]: WARNING [sshd] Found 1.2.3.4",
+            "2024-03-05 10:11:13,001 fail2ban.filter         [1234]: WARNING [sshd] Found 192.0.2.4",
             dict(attrs={"component": "fail2ban.filter"}, local=(2024, 3, 5, 10, 11, 13), sev=WARN),
         ),
         ("2024-03-05 10:11:14,001 fail2ban.server         [1]: ERROR   boom", dict(attrs={}, sev=ERROR)),
@@ -291,7 +291,7 @@ def test_real_collector_envelope_parses_every_source_and_keeps_every_line_and_bo
     binary = _binary(version)
     cfg, _ = _render(tmp_path, VERSIONS[version][1], host_agents_timezone=tz)
     files = {rel: [ln for ln, _ in cases] for rel, cases in CASES.items()}
-    files["secure"] = ["Mar  5 10:11:12 host1 sshd[1234]: Accepted publickey for root from 10.0.0.1 port 22 ssh2"]
+    files["secure"] = ["Mar  5 10:11:12 host1 sshd[1234]: Accepted publickey for root from 192.0.2.1 port 22 ssh2"]
     files["app/a.log"] = APP_LINES
     cfg_path, out = _harness(tmp_path, cfg, files)
     total = sum(len(v) for v in files.values())
@@ -489,7 +489,7 @@ CONTAINER_LEVEL_CASES = [
     ("1:M 19 Oct 2026 12:58:42.761 * Partial resynchronization request accepted.", INFO),
     ("1:S 19 Oct 2026 12:58:43.001 # Connection with master lost.", WARN),
     ("1:M 19 Oct 2026 12:58:44.001 . DB 0: 3 keys", DEBUG),
-    ("1:M 19 Oct 2026 12:58:45.001 - Accepted 10.0.0.1:5000", DEBUG2),
+    ("1:M 19 Oct 2026 12:58:45.001 - Accepted 192.0.2.1:5000", DEBUG2),
     ("Mon Oct 19 12:58:32 2026: Sending gratuitous ARP on bond0", UNSET),
     ("plain app line mentioning ERROR in the text", UNSET),
     ('{"level":"WARN","log":{"level":"ERROR"},"message":"both level keys: the top-level one wins"}', WARN),

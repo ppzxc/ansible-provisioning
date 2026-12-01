@@ -705,15 +705,15 @@ def test_iptables_probe_matches_normalized_source_rule(tmp_path):
     bindir, _ = _iptables_stub(
         tmp_path,
         [
-            "-A INPUT -s 10.1.2.3/32 -p tcp -m tcp --dport 22 -j ACCEPT",
-            "-A INPUT -s 10.0.0.0/24 -p udp -m udp --dport 53 -j ACCEPT",
+            "-A INPUT -s 192.0.2.3/32 -p tcp -m tcp --dport 22 -j ACCEPT",
+            "-A INPUT -s 198.51.100.0/24 -p udp -m udp --dport 53 -j ACCEPT",
         ],
     )
     for src, port, proto, absent in (
-        ("10.1.2.3", 22, "tcp", False),
-        ("10.1.2.3/32", 22, "tcp", False),
-        ("10.0.0.5/24", 53, "udp", False),
-        ("10.1.2.4", 22, "tcp", True),
+        ("192.0.2.3", 22, "tcp", False),
+        ("192.0.2.3/32", 22, "tcp", False),
+        ("198.51.100.5/24", 53, "udp", False),
+        ("192.0.2.4", 22, "tcp", True),
         (None, 22, "tcp", True),
     ):
         r = _run(tmp_path, bindir, raw_iptables_cmd(port, proto, src, "probe"))
@@ -722,15 +722,15 @@ def test_iptables_probe_matches_normalized_source_rule(tmp_path):
 
 def test_iptables_insert_puts_rule_at_top_and_failure_propagates(tmp_path):
     bindir, log = _iptables_stub(tmp_path, [])
-    r = _run(tmp_path, bindir, raw_iptables_cmd(8080, "tcp", "192.168.0.0/16", "insert"))
+    r = _run(tmp_path, bindir, raw_iptables_cmd(8080, "tcp", "203.0.113.0/24", "insert"))
     assert r.returncode == 0
-    assert log.read_text().strip() == "iptables -I INPUT 1 -s 192.168.0.0/16 -p tcp -m tcp --dport 8080 -j ACCEPT"
+    assert log.read_text().strip() == "iptables -I INPUT 1 -s 203.0.113.0/24 -p tcp -m tcp --dport 8080 -j ACCEPT"
     bindir = _stub_bin(tmp_path, {"iptables": "exit 3"})
     assert _run(tmp_path, bindir, raw_iptables_cmd(8080, "tcp", None, "insert")).returncode != 0
 
 
 def test_iptables_rejects_unsafe_input():
-    for args in ((22, "icmp", None), ("22; rm -rf /", "tcp", None), (22, "tcp", "1.2.3.4; id"), (70000, "tcp", None)):
+    for args in ((22, "icmp", None), ("22; rm -rf /", "tcp", None), (22, "tcp", "192.0.2.4; id"), (70000, "tcp", None)):
         with pytest.raises(ValueError):
             raw_iptables_cmd(*args, "probe")
 
@@ -855,10 +855,10 @@ def _fwd_run(tmp_path, bindir, db, cmd, err=False):
 
 
 def test_firewalld_probe_reports_present_absent_and_error(tmp_path):
-    db, bindir = _fwd_env(tmp_path, "work|source|10.0.0.0/8\npublic|interface|eth0\n")
+    db, bindir = _fwd_env(tmp_path, "work|source|198.51.100.0/24\npublic|interface|eth0\n")
     for rule, present in (
-        ({"kind": "source", "zone": "work", "value": "10.0.0.0/8"}, True),
-        ({"kind": "source", "zone": "work", "value": "10.1.0.0/16"}, False),
+        ({"kind": "source", "zone": "work", "value": "198.51.100.0/24"}, True),
+        ({"kind": "source", "zone": "work", "value": "203.0.113.0/24"}, False),
         ({"kind": "interface", "zone": "public", "value": "eth0"}, True),
         ({"kind": "interface", "zone": "drop", "value": "eth0"}, False),
         ({"kind": "interface", "zone": "drop", "value": "eth9"}, False),
@@ -908,9 +908,9 @@ def test_firewalld_rejects_unsafe_input():
         {"kind": "service", "zone": "pub lic", "value": "http"},
         {"kind": "port", "zone": "dmz", "value": "70000/tcp"},
         {"kind": "port", "zone": "dmz", "value": "80/icmp"},
-        {"kind": "source", "zone": "work", "value": "1.2.3.4; id"},
-        {"kind": "rich-rule", "zone": "public", "value": "1.2.3.4", "port": "22; id"},
-        {"kind": "rich-rule", "zone": "public", "value": "1.2.3.4", "port": 22, "proto": "icmp"},
+        {"kind": "source", "zone": "work", "value": "192.0.2.4; id"},
+        {"kind": "rich-rule", "zone": "public", "value": "192.0.2.4", "port": "22; id"},
+        {"kind": "rich-rule", "zone": "public", "value": "192.0.2.4", "port": 22, "proto": "icmp"},
         {"kind": "rich-rule", "zone": "public", "value": "2001:db8::/32", "port": 22},
         {"kind": "interface", "zone": "public", "value": "eth0 && id"},
         {"kind": "bogus", "zone": "public", "value": "x"},
@@ -934,7 +934,7 @@ def _plan(**over):
         "allowed_tcp_ports": ["22", "8080"],
         "monitoring_subnets": [],
         "dmz_ports": ["9100/tcp"],
-        "internal_subnets": ["10.0.0.0/8"],
+        "internal_subnets": ["198.51.100.0/24"],
         "internal_ports": [],
     }
     cfg.update(over)
@@ -964,7 +964,12 @@ def test_firewalld_plan_orders_removals_first_and_mirrors_module_conditions():
     plain = {(r["state"], r["kind"], r["zone"], r["value"]) for r in _plan()}
     assert ("enabled", "port", "public", "8080/tcp") in plain
     assert not any(k[2] == "public" and k[1] == "service" and k[0] == "disabled" for k in plain)
-    assert ("enabled", "source", "internal", "10.0.0.0/8") in plain and ("enabled", "port", "dmz", "9100/tcp") in plain
+    assert ("enabled", "source", "internal", "198.51.100.0/24") in plain and (
+        "enabled",
+        "port",
+        "dmz",
+        "9100/tcp",
+    ) in plain
     assert not any(r["state"] == "disabled" for r in _plan(interface_zone="drop") if r["kind"] == "interface")
 
 
@@ -1002,7 +1007,7 @@ def test_firewalld_masquerade_removed_only_outside_external(tmp_path):
 
 
 def test_default_iface_cmd_reads_route(tmp_path):
-    bindir = _stub_bin(tmp_path, {"ip": "echo 'default via 10.0.0.1 dev ens192 proto static metric 100'"})
+    bindir = _stub_bin(tmp_path, {"ip": "echo 'default via 192.0.2.1 dev ens192 proto static metric 100'"})
     assert _run(tmp_path, bindir, raw_default_iface_cmd()).stdout.strip() == "ens192"
     bindir = _stub_bin(tmp_path, {"ip": "exit 0"})
     assert _run(tmp_path, bindir, raw_default_iface_cmd()).stdout.strip() == ""
@@ -1032,7 +1037,7 @@ def test_default_route_facts_are_parsed_for_raw_hosts(tmp_path):
         raw_parse_default_route,
     )
 
-    bindir = _stub_bin(tmp_path, {"ip": 'echo "1.1.1.1 via 192.0.2.254 dev enp2s0  src 192.0.2.59"'})
+    bindir = _stub_bin(tmp_path, {"ip": 'echo "192.0.2.1 via 192.0.2.254 dev enp2s0  src 192.0.2.59"'})
     out = _run(tmp_path, bindir, raw_default_route_cmd()).stdout
     assert raw_parse_default_route(out) == {
         "interface": "enp2s0",
@@ -1088,8 +1093,8 @@ BIN_SHA = hashlib.sha256(BIN).hexdigest()
 
 
 def test_scp_argv_uses_resolved_connection_values():
-    argv = raw_scp_argv("/cache/otelcol", "/var/tmp/otelcol.raw.upload", "10.0.0.5", "2222", "ops", "/tmp/k")
-    assert argv[0] == "scp" and argv[-1] == "ops@10.0.0.5:/var/tmp/otelcol.raw.upload"
+    argv = raw_scp_argv("/cache/otelcol", "/var/tmp/otelcol.raw.upload", "192.0.2.5", "2222", "ops", "/tmp/k")
+    assert argv[0] == "scp" and argv[-1] == "ops@192.0.2.5:/var/tmp/otelcol.raw.upload"
     assert argv[argv.index("-P") + 1] == "2222"
     assert argv[argv.index("-i") + 1] == "/tmp/k"
     assert argv[-2] == "/cache/otelcol" and "BatchMode=yes" in argv
@@ -1108,9 +1113,9 @@ def test_scp_argv_requires_a_key_because_batchmode_cannot_prompt(key):
 
 @pytest.mark.parametrize("key", [None, ""])
 def test_scp_argv_password_mode_uses_sshpass_with_env_and_never_carries_the_password(key):
-    argv = raw_scp_argv("/cache/otelcol", "/var/tmp/otelcol.raw.upload", "10.0.0.5", "2222", "ops", key, True)
+    argv = raw_scp_argv("/cache/otelcol", "/var/tmp/otelcol.raw.upload", "192.0.2.5", "2222", "ops", key, True)
     assert argv[:3] == ["sshpass", "-e", "scp"]
-    assert argv[-1] == "ops@10.0.0.5:/var/tmp/otelcol.raw.upload" and argv[-2] == "/cache/otelcol"
+    assert argv[-1] == "ops@192.0.2.5:/var/tmp/otelcol.raw.upload" and argv[-2] == "/cache/otelcol"
     assert argv[argv.index("-P") + 1] == "2222"
     assert "BatchMode=yes" not in argv and "-i" not in argv
     assert "PubkeyAuthentication=no" in argv and "PreferredAuthentications=password" in argv
