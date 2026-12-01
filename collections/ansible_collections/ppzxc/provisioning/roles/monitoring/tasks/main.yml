@@ -17,7 +17,7 @@
   ansible.builtin.import_tasks: tcpcheck_targets.yml
   tags: [agents_install, agents_config]
 
-# Service Address Pin: 입력 해석 직후(host_agents_services 필요), 설치·설정 태스크보다 먼저. Backup Only 호스트도 포함한다.
+# Service Address Pin: 입력 해석 직후(host_agents_services 필요), 설치·설정 태스크보다 먼저. 수집 단계 스위치와 무관하게 적용된다.
 - name: Apply the Service Address Pin
   ansible.builtin.import_role:
     name: ppzxc.provisioning.service_address_pin

@@ -13,6 +13,7 @@ import yaml
 from _helpers import ROLES, ROOT_DIR
 from ansible.errors import AnsibleFilterError
 from ansible_collections.ppzxc.provisioning.plugins.filter.host_agents import FilterModule
+from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_roster import resolve_roster
 
 host_agents_tcpcheck_targets = FilterModule().filters()["host_agents_tcpcheck_targets"]
 
@@ -73,7 +74,21 @@ def _run_tasks(tmp_path, fake, servers, checker="chk", excluded=(), others=(), e
     role_vars = {}
     for f in ("defaults", "vars"):
         role_vars.update(yaml.safe_load((ROLE / f / "main.yml").read_text(encoding="utf-8")))
-    role_vars.update({"host_agents_o2_health_checker": checker, "host_agents_tcpcheck_excluded": list(excluded)})
+    # 로스터는 진입점 Play 0이 add_host로 넣는 값이다(HAG-006): 같은 입력(servers·제외 그룹·변수)으로 해석기를 돌려 같은 값을 준다.
+    roster = resolve_roster(
+        servers,
+        {},
+        servers=servers,
+        excluded=(extra_groups or {}).get("host_agents_excluded", ()),
+        tcpcheck_excluded=excluded_group or (),
+        env_tcpcheck_excluded=excluded,
+    )["hosts"]
+    role_vars.update(
+        {
+            "host_agents_o2_health_checker": checker,
+            "otel_tcpcheck_roster": sorted(n for n, h in roster.items() if h["enabled"] and h["tcpcheck"]),
+        }
+    )
     tasks = [
         {"ansible.builtin.import_tasks": str(ROLE / "tasks" / "tcpcheck_targets.yml")},
         {

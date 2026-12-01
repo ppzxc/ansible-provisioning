@@ -79,10 +79,10 @@ def test_real_collector_emits_the_added_host_metrics_and_keeps_the_existing_ones
     binary = env._binary(version)
     os_path = env.VERSIONS[version][1]
     names = _scrape(binary, tmp_path, os_path)
-    # the paging scraper emits utilization only when the host has swap (CI runners often have none)
-    expected = ADDED if _host_has_swap() else ADDED - {"system.paging.utilization"}
-    assert names >= expected, expected - names
-    assert names >= EXISTING, EXISTING - names
+    # the paging scraper emits its metrics only when the host has swap (CI runners often have none)
+    swapless = set() if _host_has_swap() else {"system.paging.utilization", "system.paging.usage"}
+    assert names >= ADDED - swapless, ADDED - swapless - names
+    assert names >= EXISTING - swapless, EXISTING - swapless - names
     if os_path == "legacy_el6":
         assert names >= EL6_ONLY
 

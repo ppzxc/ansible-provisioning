@@ -110,6 +110,24 @@
       },
       "additionalProperties": false
     },
+    "host_agents": {
+      "type": "object",
+      "description": "Host Agents 적용 여부. enabled가 true면 수집(otelcol)과 백업(restic)을 모두 설치·설정하고, false이거나 이 객체가 없으면 Host Agents 전체를 건너뛴다(전환 기간에는 객체가 없으면 인벤토리 그룹이 정한다).",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "true = 수집과 백업을 모두 적용, false = Host Agents 전체를 건너뛴다."
+        },
+        "tcpcheck": {
+          "type": "boolean",
+          "description": "서버 도달성(tcp_check) 검사 대상에 포함하는가(선택, 기본 true)."
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
     "agents": {
       "type": "object",
       "description": "호스트별 에이전트 설정(비밀 아님).",

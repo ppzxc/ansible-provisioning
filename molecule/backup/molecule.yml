@@ -1,5 +1,5 @@
 ---
-# backup 시나리오(새 검증): systemd가 도는 Rocky 9 컨테이너에 백업 에이전트 설치·설정을 적용한다. 호스트는 Backup Only 그룹이라 수집(otelcol)은 건너뛰고 백업만 받는다.
+# backup 시나리오(새 검증): systemd가 도는 Rocky 9 컨테이너에 백업 에이전트 설치·설정을 적용한다. 수집(otelcol) 단계 스위치(enable_otelcol)를 꺼서 백업만 받는다.
 # RustFS(S3) 대신 컨테이너 안 로컬 repo(backup_repository_override)를 쓴다. 두 번째 실행이 changed=0이고 repo를 다시 초기화하지 않는지 본다.
 # 컨트롤러가 restic·resticprofile 릴리스를 GitHub에서 받는다(고정 버전·SHA256, ~/.cache/host-agents에 캐시). 외부 접속은 그것뿐이다.
 driver:
@@ -14,7 +14,7 @@ platforms:
     cgroupns_mode: host
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
-    groups: [servers, host_agents_backup_only]
+    groups: [servers]
 provisioner:
   name: ansible
   config_options:
@@ -25,7 +25,8 @@ provisioner:
     group_vars:
       all:
         deployment_environment: production
-        # 입력 출처는 로컬 인벤토리 변수(OpenBao 없음). 값은 모두 가명이다. Backup Only라 수집 토큰은 없다.
+        enable_otelcol: false
+        # 입력 출처는 로컬 인벤토리 변수(OpenBao 없음). 값은 모두 가명이다. 수집 단계를 꺼서 수집 토큰은 없다.
         host_agents_local_docs:
           "inventory/assets/+": {description: Fake host}
           "secrets/assets/+/agents":

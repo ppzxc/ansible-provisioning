@@ -1,6 +1,6 @@
 ---
 # [VERIFY-BAK-NNN] 표식이 있는 태스크가 docs/spec/backup.md의 행을 검증한다(scripts/validate_specs.py).
-- name: Verify the backup role on Rocky 9 (Backup Only host, local repository)
+- name: Verify the backup role on Rocky 9 (collector stage off, local repository)
   hosts: all
   become: true
   gather_facts: false
@@ -50,7 +50,7 @@
           - st['/usr/local/bin/resticprofile'].lnk_source is match('^/opt/host-agents/resticprofile/[0-9.]+/resticprofile$')
         quiet: true
 
-    - name: "[VERIFY-BAK-022] The credentials and the profile are private (0600) and a Backup Only host has no otelcol"
+    - name: "[VERIFY-BAK-022] The credentials and the profile are private (0600) and with the collector stage off there is no otelcol"
       ansible.builtin.assert:
         that:
           - st['/etc/restic/env'].mode == '0600'

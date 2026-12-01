@@ -29,7 +29,7 @@ def _blocks():
 
 @pytest.mark.spec("MON-006")
 def test_every_otel_block_is_gated_by_enable_otelcol_and_the_modern_path():
-    """Host Agents Backup Only 호스트는 otelcol 단계를 모두 건너뛴다(수집 토큰도 요구하지 않는다)."""
+    """수집 단계 스위치(enable_otelcol)가 꺼지면 otelcol 단계를 모두 건너뛴다(수집 토큰도 요구하지 않는다)."""
     blocks = _blocks()
     assert len(blocks) == 3
     for b in blocks:
@@ -183,15 +183,12 @@ def test_an_unknown_environment_fails_before_any_change(tmp_path, host):
 
 
 @pytest.mark.spec("MON-006")
-def test_a_backup_only_host_skips_every_otelcol_task_and_needs_no_collection_token(tmp_path, host):
+def test_with_the_collector_stage_off_every_otelcol_task_is_skipped_and_no_collection_token_is_needed(tmp_path, host):
     no_token = {k: v for k, v in SECRETS.items() if k != "ingest_token"}
     docs = _local_docs()
     docs["secrets/assets/+/agents"] = no_token
     inv = entry_inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": docs})
-    data = yaml.safe_load(inv.read_text())
-    data["all"]["children"]["host_agents_backup_only"] = {"hosts": {"host-n1": {}}}
-    inv.write_text(yaml.safe_dump(data))
-    res, _ = run_entry(tmp_path, host, inv, target="host-n1", tags="all", keep_enabled=("enable_otelcol",))
+    res, _ = run_entry(tmp_path, host, inv, target="host-n1", tags="all")  # 진입점 시험의 기본은 수집 단계 꺼짐
     assert res.returncode == 0, res.stdout + res.stderr
     otel_ids = {
         m for t in _tasks("main.yml") if "block" not in t for m in re.findall(r"\[(MON-\d{3}(?:-[A-Z]+)?)\]", _name(t))

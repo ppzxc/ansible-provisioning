@@ -1,5 +1,5 @@
 """Backup role tasks that infra-automation did not test on their own: shared binary tasks (BAK-001/003/004/030/031),
-endpoint guard (BAK-010), conditional paths (BAK-011), schedule tasks (BAK-040..045), directories, Backup Only coverage.
+endpoint guard (BAK-010), conditional paths (BAK-011), schedule tasks (BAK-040..045), directories, independence from the collector stage.
 
 Helpers come from test_backup.py (templates rendered / tasks executed through a local playbook).
 """
@@ -129,10 +129,10 @@ def test_the_cache_and_result_directories_are_created_with_the_documented_modes(
 
 
 @pytest.mark.spec("BAK-012")
-def test_backup_applies_to_backup_only_hosts_and_every_block_is_gated_on_enable_backup():
-    """No enable_otelcol / backup_only condition: a Host Agents Backup Only host gets the backup role like any other."""
+def test_backup_does_not_depend_on_the_collector_stage_and_every_block_is_gated_on_enable_backup():
+    """No enable_otelcol condition: the backup role applies whether or not the collector stage runs."""
     text = ROLE_MAIN.read_text(encoding="utf-8")
-    assert "backup_only" not in text and "enable_otelcol" not in text
+    assert "enable_otelcol" not in text
     blocks = [b for b in yaml.safe_load(text) if "block" in b]
     assert blocks and all("enable_backup | bool" in str(b["when"]) for b in blocks)
     assert yaml.safe_load((ROLE / "defaults" / "main.yml").read_text(encoding="utf-8"))["enable_backup"] is True

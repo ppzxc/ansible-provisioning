@@ -1,4 +1,4 @@
-"""Service Address Pin(playbooks/host_agents.yml 경유): hosts 파일 블록, 사전 검증, 도달 확인, --check, 태그, Backup Only.
+"""Service Address Pin(playbooks/host_agents.yml 경유): hosts 파일 블록, 사전 검증, 도달 확인, --check, 태그.
 
 실제 `ansible-playbook`을 돌린다. 호스트는 local 연결이고 hosts 파일은 호스트별 임시 파일이다(소유는 실행 사용자 — root:root 확인은
 molecule 시나리오 service_address_pin이 한다). Service는 이 프로세스 안의 가짜 HTTPS 응답자(자체 서명 인증서, CURL_CA_BUNDLE로 신뢰)다.
@@ -84,17 +84,14 @@ class Env:
         self.tmp, (self.port, self.ca) = tmp_path, responder
         self.files: dict[str, Path] = {}
         self.pins: dict[str, list | None] = {}
-        self.backup_only: set[str] = set()
         self.raw: set[str] = set()
 
-    def host(self, name, pins=None, backup_only=False, raw=False):
+    def host(self, name, pins=None, raw=False):
         f = self.tmp / f"hosts-{name}"
         f.write_text(BASE_LINES)
         f.chmod(0o600)
         self.files[name] = f
         self.pins[name] = pins
-        if backup_only:
-            self.backup_only.add(name)
         if raw:
             self.raw.add(name)
 
@@ -106,7 +103,7 @@ class Env:
             "inventory/services/openobserve": {"url": f"https://{O2}:{self.port}", "org": "fake-org"},
             "inventory/services/rustfs": {"url": f"https://{S3}:{self.port}", "region": "fake-region-1"},
         }
-        hosts, backup = {}, {}
+        hosts = {}
         for h, f in self.files.items():
             hv = {
                 "ansible_connection": "local",
@@ -121,13 +118,10 @@ class Env:
             if declared is not None:
                 hv["host_agents_service_address_pins"] = declared
             hosts[h] = hv
-            if h in self.backup_only:
-                backup[h] = {}
         inv = {
             "all": {
                 "children": {
                     "servers": {"hosts": hosts},
-                    "host_agents_backup_only": {"hosts": backup},
                     "host_agents_excluded": {"hosts": {}},
                 }
             }
@@ -240,7 +234,7 @@ def test_an_unknown_name_or_non_ip_address_is_refused_before_the_host_changes(en
 @pytest.mark.spec("PIN-011")
 def test_an_unreachable_pin_fails_only_that_host_and_writes_no_block_even_under_check(env):
     env.host("host-a", PIN_O2)
-    env.host("host-b", PIN_O2, backup_only=True)
+    env.host("host-b", PIN_O2)
     env.host("host-bad", [{"name": O2, "address": "127.0.0.2"}])  # 127.0.0.2에는 응답자가 없다: 연결 거부
     before = snapshot(env.files["host-bad"])
     res = env.run()
@@ -268,9 +262,9 @@ def test_check_diff_shows_only_the_block_and_writes_nothing(env):
 
 @pytest.mark.spec("PIN-017")
 @pytest.mark.parametrize("tags", ["agents_install", "agents_config", "backup"])
-def test_the_pin_runs_under_each_agents_tag_and_for_backup_only_hosts(env, tags):
+def test_the_pin_runs_under_each_agents_tag_for_every_host(env, tags):
     env.host("host-a", PIN_O2)
-    env.host("host-b", PIN_O2, backup_only=True)
+    env.host("host-b", PIN_O2)
     res = env.run(tags=tags)
     assert res.returncode == 0, res.stdout + res.stderr
     assert env.block("host-a")[0] == f"127.0.0.1 {O2}\n"

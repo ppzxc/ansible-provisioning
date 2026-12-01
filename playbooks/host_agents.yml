@@ -1,41 +1,92 @@
 ---
 # Host Agents(수집 에이전트 monitoring, 백업 에이전트 backup) 진입점. 이 단계는 대상 규칙과 입력 해석만 갖는다.
 #
-# 대상 = target_hosts ∩ servers − host_agents_excluded.
+# 대상 = target_hosts ∩ 호스트별 enabled. enabled는 호스트마다 env(Extra variable host_agents_roster) > OpenBao Asset 문서의
+#   host_agents.enabled > 인벤토리(servers 중 host_agents_excluded가 아닌 것) 순으로 정한다(Play 0, HAG-005~006).
 #   - target_hosts는 필수다(Play 0이 비어 있으면 어떤 호스트도 건드리기 전에 실패한다. 빠뜨린 변수가 모든 서버로 넓어지지 않게).
-#   - 쉼표 입력은 ':'로 바꾼다. 쉼표가 남으면 Ansible이 쉼표로만 나눠 ':&servers:!host_agents_excluded'가 마지막 호스트에만 붙는다.
+#     값은 호스트 이름, 인벤토리 그룹 이름, all을 쉼표·콜론·공백으로 구분해 준다. 대상이 0대면 실패한다(HAG-009).
+#   - 대상은 add_host로 그룹 host_agents_targets에 모은다(인벤토리에 없고 OpenBao에만 있는 호스트 포함). 이후 플레이는 이 그룹을 쓴다.
 #   - 한 번에 25%씩 돈다.
 #
 # 실행 예시:
 #   ansible-playbook -i <인벤토리> playbooks/host_agents.yml -e target_hosts=host-a,host-b
 #
 # 접속 해석(OpenBao)과 입력 해석은 --tags 실행에서도 항상 먼저 돈다(tags: always).
-# host_agents_openbao 블록이 없으면 접속은 인벤토리 변수(ansible_host 등)를 그대로 쓰고 입력은 host_agents_local_docs에서 읽는다.
+# host_agents_openbao 변수가 없으면 대상은 env와 인벤토리 그룹으로만 정하고, 접속은 인벤토리 변수(ansible_host 등)를 그대로 쓰고
+# 입력은 host_agents_local_docs에서 읽는다.
 
-# Play 0: target_hosts 필수. 아래 호스트 패턴은 --syntax-check·lint가 변수 없이도 읽히게 default('')를 쓰고, 빈 값은 여기서 막는다.
-- name: Require target_hosts
+# Play 0: target_hosts 필수, 대상 해석. 아래 asserts가 OpenBao 읽기보다 먼저다(빈 값이면 아무것도 읽지 않고 실패한다).
+- name: Resolve the Host Agents targets
   hosts: localhost
   connection: local
   gather_facts: false
   tags: [always]
+  vars:
+    # host_agents_openbao는 all 변수일 수도, 호스트·그룹 변수일 수도 있다(localhost는 후자를 보지 못한다): 어느 호스트에든 있으면 OpenBao 모드다.
+    _openbao_mode: >-
+      {{ host_agents_openbao is defined
+         or (groups['all'] | map('extract', hostvars, 'host_agents_openbao') | select('defined') | list | length > 0) }}
+    _target_tokens: "{{ (target_hosts | default('') | string) | regex_replace('[\\s,:]+', ',') | split(',') | reject('equalto', '') | list }}"
   tasks:
     - name: Assert that target_hosts names at least one host
       ansible.builtin.assert:
-        that: (target_hosts | default('') | trim | length) > 0
+        that: _target_tokens | length > 0
         fail_msg: "target_hosts가 필요합니다(-e target_hosts=host-a,host-b). 비워 두면 대상이 모든 서버로 넓어질 수 있어 실행하지 않습니다."
         quiet: true
+
+    - name: Resolve enabled and tcpcheck of every candidate host (env > OpenBao > inventory)
+      ansible.builtin.set_fact:
+        _host_agents_roster: >-
+          {{ lookup('ppzxc.provisioning.host_agents_roster', *_target_tokens,
+                    openbao=_openbao_mode,
+                    groups=groups,
+                    servers=groups['servers'] | default([]),
+                    excluded=groups['host_agents_excluded'] | default([]),
+                    tcpcheck_excluded=groups['tcpcheck_excluded'] | default([]),
+                    env=host_agents_roster | default({}),
+                    env_tcpcheck_excluded=host_agents_tcpcheck_excluded | default([])) }}
+      check_mode: false
+
+    - name: Report the selected and the skipped hosts
+      ansible.builtin.debug:
+        msg:
+          "대상": "{{ _host_agents_roster.targets }}"
+          "건너뜀(enabled 아님)": "{{ _host_agents_roster.skipped }}"
+          "출처": "{{ dict(_host_agents_roster.targets | zip(_host_agents_roster.targets | map('extract', _host_agents_roster.hosts, 'enabled_source'))) }}"
+
+    - name: Assert that at least one host is selected
+      ansible.builtin.assert:
+        that: _host_agents_roster.targets | length > 0
+        fail_msg: >-
+          [HAG-009] 선택된 호스트가 없습니다(target_hosts={{ target_hosts }}). Host Agents가 켜진(host_agents.enabled) 호스트만 대상입니다.
+          건너뜀: {{ _host_agents_roster.skipped }}
+        quiet: true
+
+    - name: Collect the targets into the host_agents_targets group
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: [host_agents_targets]
+        otel_tcpcheck_roster: "{{ _host_agents_roster.tcpcheck }}"
+        # 인벤토리에 없는 호스트도 OpenBao 모드를 따르게 한다(있는 호스트는 자기 값을 그대로 쓴다).
+        host_agents_openbao: >-
+          {{ ((hostvars[item].host_agents_openbao
+               if (item in hostvars and hostvars[item].host_agents_openbao is defined) else {})
+              if _openbao_mode | bool else omit) }}
+      loop: "{{ _host_agents_roster.targets }}"
+      changed_when: false
+      check_mode: false
 
 # Play 1: 접속 해석. 임시 개인키를 만든다(정리는 Play 3와 ppzxc.provisioning.openbao_key_cleanup callback).
 - name: Resolve the OpenBao connection of every target
   ansible.builtin.import_playbook: common/resolve_connection.yml
   vars:
-    connection_hosts: "{{ (target_hosts | default('')) | regex_replace('\\s*,\\s*', ':') }}:&servers:!host_agents_excluded"
+    connection_hosts: host_agents_targets
   tags: [always]
   when: host_agents_openbao is defined
 
 # Play 2: Host Agents 적용. 입력 해석이 변경 태스크보다 먼저다.
 - name: Apply Host Agents
-  hosts: "{{ (target_hosts | default('')) | regex_replace('\\s*,\\s*', ':') }}:&servers:!host_agents_excluded"
+  hosts: host_agents_targets
   serial: 25%
   gather_facts: false
   roles:
@@ -50,6 +101,6 @@
 - name: Cleanup the temporary controller credentials
   ansible.builtin.import_playbook: common/cleanup_connection.yml
   vars:
-    connection_hosts: "{{ (target_hosts | default('')) | regex_replace('\\s*,\\s*', ':') }}:&servers:!host_agents_excluded"
+    connection_hosts: host_agents_targets
   tags: [always]
   when: host_agents_openbao is defined

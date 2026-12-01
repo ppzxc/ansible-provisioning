@@ -1,5 +1,5 @@
 ---
-# Service Address Pin 시나리오. Rocky 9 컨테이너 둘(modern, Backup Only)에 가짜 HTTPS 응답자를 두고 hosts 블록을 검증한다.
+# Service Address Pin 시나리오. Rocky 9 컨테이너 둘에 가짜 HTTPS 응답자를 두고 hosts 블록을 검증한다.
 # 응답자는 컨테이너 안 127.0.0.1:8443과 127.0.0.2:8443이다. 외부 네트워크는 이미지 받기 외에 필요 없다.
 driver:
   name: docker
@@ -13,7 +13,7 @@ platforms:
     image: docker.io/rockylinux:9
     pre_build_image: true
     command: sleep infinity
-    groups: [servers, host_agents_backup_only]
+    groups: [servers]
 provisioner:
   name: ansible
   config_options:

@@ -27,18 +27,14 @@ _Avoid_: 타깃 서버
 **Host Agents**:
 첫 용도. 수집 에이전트(`otelcol-contrib`)와 백업 에이전트(`restic`/`resticprofile`)를 서버에 설치·설정한다. 롤은 `monitoring`(수집)·`backup`(백업)이고 `playbooks/host_agents.yml`이 진입점이다
 
-**Host Agents Backup Only**:
-`host_agents_backup_only` 그룹. 이 그룹의 호스트는 백업 에이전트(`restic`/`resticprofile`)만 받고 수집 에이전트(otelcol) 단계는 하나도 돌지 않는다(로그를 다른 수집 체계가 맡는 호스트). 수집 토큰은 필요 없고 Service Address Pin 대상이다
-_Avoid_: 부분 제외
-
 **Host Agents 입력**:
 호스트 하나의 에이전트 설정 객체. 출처는 로컬 인벤토리 변수(`host_agents_local_docs`, `host_agents_openbao` 블록 없음) 또는 OpenBao(블록 있음)이고 검증 규칙은 같다. 필수 키가 빠지면 호스트를 바꾸기 전에 실패한다
 
 **Host Agents Exclusion**:
-`host_agents_excluded` 그룹. 이 그룹의 호스트는 Host Agents 대상에서 빠진다
+Host Agents 대상에서 빠지는 것. OpenBao Asset 문서의 `host_agents.enabled: false`(또는 전환 기간에 문서에 객체가 없을 때 인벤토리 그룹 `host_agents_excluded`)가 정한다. 수집·백업 중 하나만 설치하는 부분 설치는 없다(모두 설치 또는 아예 설치 안 함)
 
 **대상 규칙**:
-`target_hosts` ∩ `servers` − `host_agents_excluded`. `target_hosts`는 필수이고 한 번에 25%씩 돈다
+`target_hosts` ∩ 호스트별 `enabled`. `enabled`는 env(`host_agents_roster`) > OpenBao Asset 문서의 `host_agents.enabled` > 인벤토리(`servers` 중 `host_agents_excluded`가 아닌 것) 순으로 정한다. `target_hosts`는 필수이고 한 번에 25%씩 돈다. 대상이 0대면 실패한다
 
 **Raw Provisioning Path**:
 Python 3.7+가 없는 CentOS 6/7 호스트에 Ansible 모듈 대신 `ansible.builtin.raw`로 같은 결과를 내는 경로. 쓰기 전 확인·이동 헬퍼와 변경 여부 규약(내용 해시·모드 비교)을 공용 롤(`raw_provisioning`)이 갖고, `--check`에서는 아무것도 바꾸지 않는다. 결정 요지는 `docs/adr/0002-raw-provisioning-path.md`
