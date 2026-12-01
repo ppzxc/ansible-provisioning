@@ -10,6 +10,10 @@ Play 0(`target_hosts` 확인) → Play 1(접속 해석, OpenBao 모드만) → P
 | `HAG-002` | target_hosts는 필수다. 없거나 비어 있으면 OpenBao를 읽기 전에, 어떤 호스트도 건드리기 전에 실패한다(빠뜨린 변수가 모든 서버로 넓어지지 않게) | `tests/test_host_agents_playbook.py` |
 | `HAG-003` | 한 번에 25%씩 돈다(`serial: 25%`). 첫 배치가 모두 실패하면 나머지 배치는 시작하지 않는다 | `tests/test_host_agents_playbook.py` |
 | `HAG-004` | 접속 해석(Play 1)과 임시 키 정리(Play 3)는 `always` 태그라 `--tags` 실행에서도 돈다. 입력 해석도 롤 안에서 `always`다 | `tests/test_connection_structure.py` |
+| `HAG-005` | 호스트마다 OpenBao Asset 문서(`inventory/assets/<이름>`)의 `host_agents.enabled`가 Host Agents 적용 여부를 정한다. true면 수집과 백업을 모두 설치·설정하고, false면 Host Agents 전체를 건너뛴다. `host_agents` 객체가 없으면 인벤토리 규칙(`servers` − `host_agents_excluded`)이 정한다(전환 기간). 인벤토리에도 없고 문서도 없는 호스트는 대상이 아니다 | `tests/test_host_agents_roster.py` |
+| `HAG-006` | 우선순위는 호스트별·필드별로 env(Extra variable `host_agents_roster`, `tcpcheck`은 `host_agents_tcpcheck_excluded`도) > OpenBao 문서 > 인벤토리 그룹(`tcpcheck_excluded`)이다. `tcpcheck`의 마지막 기본은 true다. 결과에 각 값의 출처(`env`·`openbao`·`inventory`·`default`)가 남는다 | `tests/test_host_agents_roster.py` |
+| `HAG-007` | Asset 문서의 `host_agents`가 객체가 아니거나 `enabled`가 없거나 `enabled`·`tcpcheck`이 bool이 아니면, env 재정의가 잘못돼도, 호스트 이름과 함께 실패한다. Asset 스키마도 같은 규칙이다(`enabled` 필수, 알 수 없는 키 거부) | `tests/test_host_agents_roster.py` |
+| `HAG-008` | OpenBao 모드에서 `inventory/metadata/assets/`를 목록으로 읽어(폴더 항목 정리) 후보를 얻고 각 문서를 한 번씩 읽는다. 시크릿 문서는 읽지 않는다. 목록 거부(403)는 문서 경로와 상태 코드와 함께 실패한다. 로컬 모드는 OpenBao를 읽지 않는다 | `tests/test_host_agents_roster.py` |
 
 ## 접속 해석이 내는 값
 

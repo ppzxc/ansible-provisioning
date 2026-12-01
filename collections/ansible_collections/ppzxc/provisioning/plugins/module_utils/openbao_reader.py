@@ -190,37 +190,55 @@ class Reader:
             return self._missing(doc, required)
         if doc in self._memo:
             return copy.deepcopy(self._memo[doc])  # 호출자가 문서를 고쳐도 뒤 읽기에 새지 않는다
-        url = f"{self.addr}/v1/{mount}/data/{rest}"
-
-        def attempt(deferred: bool) -> Any:
-            req = urllib.request.Request(url, headers={"X-Vault-Token": self.token(), "X-Vault-Namespace": NAMESPACE})
-            return self._send(req, doc, defer_denied=deferred)
-
         try:
-            try:
-                data = attempt(True)
-            except OpenBaoError as exc:
-                # 만료됐을 수 있는 토큰이 403이면 한 번 다시 로그인한다. 다시 로그인할 수 없으면 원래 실패 그대로다.
-                if exc.status != 403:
-                    raise
-                try:
-                    renewed = self._renew()
-                except OpenBaoError:
-                    # 로그인 실패 사유는 이미 표시됐다. 운영자가 막힌 문서를 알 수 있게 원래 403을 낸다.
-                    if not exc.shown:
-                        _emit(str(exc))
-                        exc.shown = True
-                    raise exc from None
-                if renewed is None:
-                    if not exc.shown:
-                        _emit(str(exc))
-                    raise
-                data = attempt(False)
+            data = self._get(f"{self.addr}/v1/{mount}/data/{rest}", doc)
         except _NotFound:
             return self._missing(doc, required)
         out = (data.get("data") or {}).get("data") or {}
         self._memo[doc] = copy.deepcopy(out)
         return out
+
+    def list_keys(self, mount: str, prefix: str) -> list[str]:
+        """KV v2 ``metadata`` 목록(``<마운트>/metadata/<prefix>/?list=true``)의 키. 문서는 ``a``, 폴더는 ``a/``다. 없으면 빈 목록이다."""
+        if mount not in MOUNTS:
+            raise _fail(f"알 수 없는 마운트입니다: {mount} (마운트는 {', '.join(MOUNTS)})")
+        base = prefix.strip("/")
+        if self.fixture is not None:
+            head = f"{mount}/{base}/"
+            rest = [k[len(head) :] for k in self.fixture if k.startswith(head)]
+            return sorted({r.split("/")[0] + ("/" if "/" in r else "") for r in rest})
+        try:
+            data = self._get(f"{self.addr}/v1/{mount}/metadata/{base}/?list=true", f"{mount}/{base}/ (목록)")
+        except _NotFound:
+            return []
+        return [str(k) for k in (data.get("data") or {}).get("keys") or []]
+
+    def _get(self, url: str, what: str) -> Any:
+        """토큰을 붙여 GET한다. 공유 토큰이 403이면 AppRole로 한 번 다시 로그인해 되풀이한다. 404는 _NotFound다."""
+
+        def attempt(deferred: bool) -> Any:
+            req = urllib.request.Request(url, headers={"X-Vault-Token": self.token(), "X-Vault-Namespace": NAMESPACE})
+            return self._send(req, what, defer_denied=deferred)
+
+        try:
+            return attempt(True)
+        except OpenBaoError as exc:
+            # 만료됐을 수 있는 토큰이 403이면 한 번 다시 로그인한다. 다시 로그인할 수 없으면 원래 실패 그대로다.
+            if exc.status != 403:
+                raise
+            try:
+                renewed = self._renew()
+            except OpenBaoError:
+                # 로그인 실패 사유는 이미 표시됐다. 운영자가 막힌 문서를 알 수 있게 원래 403을 낸다.
+                if not exc.shown:
+                    _emit(str(exc))
+                    exc.shown = True
+                raise exc from None
+            if renewed is None:
+                if not exc.shown:
+                    _emit(str(exc))
+                raise
+            return attempt(False)
 
     @staticmethod
     def _missing(doc: str, required: bool) -> Any:
