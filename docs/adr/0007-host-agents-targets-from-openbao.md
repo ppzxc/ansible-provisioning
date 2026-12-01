@@ -1,8 +1,6 @@
-# 0007 Host Agents 대상은 OpenBao Asset 문서가 정한다
+# Host Agents 대상은 OpenBao Asset 문서가 정한다
 
-## 상태
-
-채택(Spec #23)
+상태: 채택 (출처: Spec #23)
 
 ## 맥락
 

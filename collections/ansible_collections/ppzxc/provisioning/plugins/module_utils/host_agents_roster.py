@@ -107,8 +107,8 @@ def select_targets(
 
 
 def asset_names(keys: Sequence[str]) -> list[str]:
-    """KV v2 목록의 키(문서 ``a``, 폴더 ``a/``)에서 Asset 이름만 중복 없이 낸다."""
-    return sorted({k.rstrip("/") for k in keys if k.rstrip("/")})
+    """KV v2 목록의 키(문서 ``a``, 폴더 ``a/``)에서 문서인 Asset 이름만 낸다. 폴더만 있는 항목(문서 없이 하위 문서만 있음)은 뺀다."""
+    return sorted({k for k in keys if k and not k.endswith("/")})
 
 
 def read_docs(reader: Any, names: Sequence[str]) -> dict[str, Any]:

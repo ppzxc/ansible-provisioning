@@ -10,6 +10,7 @@ import os
 import re
 
 import pytest
+import yaml
 from _entry_harness import SECRETS, clone_host, entry_inventory, run_entry
 
 KEY_GLOB = "*_bao_*_key*"
@@ -130,6 +131,21 @@ def test_no_selected_host_fails_before_any_host_is_touched(tmp_path, servers):
     assert res.returncode != 0 and "HAG-009" in text and out == {}
     assert "host-nx" in text  # 건너뛴 호스트를 이름으로 알려 준다
     assert not (tmp_path / "ssh.log").exists()
+
+
+@pytest.mark.spec("HAG-005")
+def test_openbao_mode_is_recognised_when_host_agents_openbao_is_set_on_hosts_not_on_all(tmp_path, servers):
+    """운영 인벤토리가 host_agents_openbao를 all이 아니라 호스트·그룹 변수로 둬도 대상 해석(localhost)이 OpenBao를 읽는다."""
+    clone_host(servers, "host-n2", host_agents={"enabled": False})
+    clone_host(servers, "host-o1", host_agents={"enabled": True})  # 인벤토리에 없다
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n2"])
+    data = yaml.safe_load(inv.read_text())
+    data["all"]["vars"].pop("host_agents_openbao")
+    data["all"]["children"]["servers"]["vars"] = {"host_agents_openbao": {}}
+    inv.write_text(yaml.safe_dump(data))
+    res, out = run_entry(tmp_path, servers, inv, target="all")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert set(out) == {"host-n1", "host-o1"}  # n2는 OpenBao가 끈다, o1은 OpenBao에만 있다
 
 
 @pytest.mark.spec("HAG-005")

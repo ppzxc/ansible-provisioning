@@ -8,6 +8,7 @@ from ansible.errors import AnsibleError
 from ansible_collections.ppzxc.provisioning.plugins.lookup import host_agents_roster as lookup_mod
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_roster import (
     RosterError,
+    asset_names,
     resolve_roster,
     select_targets,
 )
@@ -185,6 +186,11 @@ def test_the_reader_lists_keys_of_a_mount_prefix_with_the_kv_v2_metadata_endpoin
         "inventory", "assets"
     )
     assert "host-a" in keys and "host-a/" in keys  # KV v2 목록은 문서와 폴더를 따로 낸다
+
+
+@pytest.mark.spec("HAG-008")
+def test_folder_only_entries_are_not_candidates():
+    assert asset_names(["host-a", "host-a/", "folder-only/", "host-b"]) == ["host-a", "host-b"]
 
 
 @pytest.mark.spec("HAG-008")

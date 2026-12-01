@@ -22,6 +22,8 @@
   gather_facts: false
   tags: [always]
   vars:
+    # host_agents_openbao는 all 변수일 수도, 호스트·그룹 변수일 수도 있다(localhost는 후자를 보지 못한다): 어느 호스트에든 있으면 OpenBao 모드다.
+    _openbao_mode: "{{ host_agents_openbao is defined or (groups['all'] | map('extract', hostvars, 'host_agents_openbao') | select('defined') | list | length > 0) }}"
     _target_tokens: "{{ (target_hosts | default('') | string) | regex_replace('[\\s,:]+', ',') | split(',') | reject('equalto', '') | list }}"
   tasks:
     - name: Assert that target_hosts names at least one host
@@ -34,7 +36,7 @@
       ansible.builtin.set_fact:
         _host_agents_roster: >-
           {{ lookup('ppzxc.provisioning.host_agents_roster', *_target_tokens,
-                    openbao=(host_agents_openbao is defined),
+                    openbao=_openbao_mode,
                     groups=groups,
                     servers=groups['servers'] | default([]),
                     excluded=groups['host_agents_excluded'] | default([]),
@@ -63,6 +65,8 @@
         name: "{{ item }}"
         groups: [host_agents_targets]
         otel_tcpcheck_roster: "{{ _host_agents_roster.tcpcheck }}"
+        # 인벤토리에 없는 호스트도 OpenBao 모드를 따르게 한다(있는 호스트는 자기 값을 그대로 쓴다).
+        host_agents_openbao: "{{ (hostvars[item].host_agents_openbao if (item in hostvars and hostvars[item].host_agents_openbao is defined) else {}) if _openbao_mode | bool else omit }}"
       loop: "{{ _host_agents_roster.targets }}"
       changed_when: false
       check_mode: false
