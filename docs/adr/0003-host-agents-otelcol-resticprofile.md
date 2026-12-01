@@ -6,9 +6,9 @@
 
 - **진입점 하나**: `playbooks/host_agents.yml`. 접속 해석 → 적용(`monitoring` + `backup`, `serial: 25%`) → 임시 키 정리 세 단계다.
   해석·정리 플레이와 입력 해석은 `always` 태그라 `--tags` 실행에서도 돈다.
-- **템플릿 세 개, 태그로 가른다**: 태그 없음(설치와 설정 전체), `agents_config`(두 에이전트 설정만, 설치·repo 초기화·등록 이벤트 없음,
+- **템플릿 세 개(이 저장소는 둘), 태그로 가른다**: 태그 없음(설치와 설정 전체), `agents_config`(두 에이전트 설정만, 설치·repo 초기화·등록 이벤트 없음,
   `--check --diff` 지원), `backup`(백업 에이전트만). 보조 태그 `agents_install`, `otel`, `raid`, `time_sync`.
-- **대상**: `target_hosts` ∩ `servers` − `host_agents_excluded`. `target_hosts`는 필수다. `host_agents_backup_only` 호스트는 otelcol 단계를 모두 건너뛴다.
+- **대상**: `target_hosts` ∩ 호스트별 `enabled`(OpenBao Asset 문서 우선, 인벤토리 그룹 폴백. `docs/adr/0007-*`). `target_hosts`는 필수다. 부분 설치(옛 Backup Only 그룹)는 없앴다.
 - **입력**: 호스트별 에이전트 비밀(수집 토큰, restic 비밀번호, RustFS 키)과 Service URL은 OpenBao(또는 로컬 인벤토리 변수)에서 읽는다.
   필수 키가 빠지거나 제외할 수 없는 경로를 제외하려 하면 호스트를 바꾸기 전에 실패한다(fail-closed). 시크릿은 `no_log`와 `diff: false`로 다루고,
   설정 파일은 `${env:...}`로 참조해 `--diff`가 시크릿 없이 변경만 보여 준다.

@@ -8,7 +8,7 @@ Semaphore 템플릿 **[에이전트] 수집·백업 에이전트 설치와 설�
 
 | 항목 | 내용 |
 |---|---|
-| 대상 | `target_hosts` ∩ `servers` − `host_agents_excluded`, 한 번에 25%. `host_agents_backup_only` 호스트는 백업 에이전트만 |
+| 대상 | `target_hosts` ∩ 호스트별 `enabled`(env > OpenBao Asset 문서 `host_agents.enabled` > 인벤토리), 한 번에 25%. 모두 설치 또는 아예 설치 안 함 |
 | 순서 | 접속 해석 → (OS 판별·입력 검증) → Service Address Pin → `monitoring`(otelcol) → `backup`(restic·resticprofile) → 임시 키 정리 |
 | 경로 | `modern`(Ansible 모듈, systemd), `legacy_el7`(raw, systemd), `legacy_el6`(raw, SysV init) |
 | 백업 스케줄 | modern은 systemd timer(Rocky 8은 cron.d), legacy는 cron.d |
@@ -82,7 +82,7 @@ modern 경로의 `otelcol` 계정은 `CAP_DAC_READ_SEARCH`만 갖고 `NoNewPrivi
 
 | 구분 | 키 | 필수 |
 |---|---|---|
-| 호스트별 비밀 | 수집 토큰(Backup Only는 불필요), RustFS 키 한 쌍, restic 비밀번호 | 예 |
+| 호스트별 비밀 | 수집 토큰, RustFS 키 한 쌍, restic 비밀번호 | 예 |
 | 호스트별 설정 | 추가·제외 로그 경로, 도커 메트릭, 앱 텔레메트리, 컨테이너 로그, 추가·제외 백업 경로, 사전 훅, SQLite 스냅샷 | 아니오 |
 | Service | OpenObserve URL·org, RustFS URL·region | URL 필수 |
 

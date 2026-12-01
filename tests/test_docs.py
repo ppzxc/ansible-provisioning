@@ -13,12 +13,10 @@ GLOSSARY = (ROOT_DIR / "GLOSSARY.md").read_text(encoding="utf-8")
 TEMPLATES = [
     "[에이전트] 수집·백업 에이전트 설치와 설정 (전체)",
     "[에이전트] 수집·백업 에이전트 설정만 재적용",
-    "[에이전트] 백업 에이전트만 설치와 설정",
 ]
 TERMS = [
     "Host Agents",
     "Host Agents Exclusion",
-    "Host Agents Backup Only",
     "Raw Provisioning Path",
     "Envelope Parsing",
     "Service",
