@@ -105,6 +105,10 @@
     quiet: true
   when: host_agents_os_path == 'modern'
 
+# 롤이 읽는 사실만 모은다(하드웨어·네트워크·가상화 수집을 건너뛴다): ansible_os_family(monitoring main.yml 그룹 선택),
+# ansible_service_mgr(systemd 분기), ansible_distribution*(서비스·패키지 모듈), ansible_pkg_mgr(package 모듈).
+# 새 사실을 읽는 태스크를 더하면 여기 gather_subset에도 그 서브셋을 더한다.
 - name: "[MON-024] Gather facts on modern path"
   ansible.builtin.setup:
+    gather_subset: ["!all", "!min", distribution, service_mgr, pkg_mgr]
   when: host_agents_os_path == 'modern'
