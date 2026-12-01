@@ -731,7 +731,7 @@ def raw_firewalld_masquerade_off_cmd(_unused=None):
 
 def raw_default_route_cmd(_unused=None):
     """Print the kernel's IPv4 route to a public address (``via``/``dev``/``src`` of the default route)."""
-    return "ip -4 route get 1.1.1.1 2>/dev/null | head -1; true"
+    return "ip -4 route get 1.1.1.1 2>/dev/null | head -1; true"  # infra-check: allow
 
 
 def raw_parse_default_route(stdout):
