@@ -2,7 +2,7 @@
 
 수집 에이전트(`otelcol-contrib`)를 다루는 롤 `ppzxc.provisioning.monitoring`. 현대 경로(modern: RHEL 8+/Ubuntu)의 OS 프로브(`MON-020~029`, `MON-039`),
 입력 해석(`MON-030~038`), 기존 exporter 정리(`MON-011~015`), 설치(`MON-001~003`, `MON-054`, `MON-061`), 설정(`MON-004*`, `MON-060~065`, `MON-068`),
-기동(`MON-005`, `MON-006`, `MON-066`)을 갖는다. CentOS 6/7 raw 경로(`MON-1xx`, `MON-2xx`)와 도달성·생존 타이머·RAID·시각 동기는 후속 티켓이 같은 ID로 이 표에 더한다.
+기동(`MON-005`, `MON-006`, `MON-066`)을 갖는다. CentOS 6/7 raw 경로(`MON-100~122`, `MON-200~216`, 아래 "CentOS 6/7 raw 경로")를 갖는다. 도달성·생존 타이머·RAID·시각 동기는 후속 티켓이 같은 ID로 이 표에 더한다.
 태스크 파일: `roles/monitoring/tasks/{main,probe,agents_input}.yml`. 규칙 구현: `plugins/module_utils/host_agents_{inputs,probe}.py`(필터 `ppzxc.provisioning.host_agents_*`).
 
 ## 공용 배포 태스크 (`roles/agent_binary`)
@@ -39,6 +39,23 @@
 
 필수 키 누락, `security_logs` 경로·필수 백업 경로를 겨냥한 제외, 잘못된 글롭·버킷 이름·불리언은 **호스트를 바꾸기 전에** 그 호스트만
 실패시킨다(check 모드 포함). 결과 `host_agents_inputs`에는 비밀 값이 없고, 비밀은 `host_agents_secrets` 팩트로만 둔다.
+
+## CentOS 6/7 raw 경로 (Raw Provisioning Path)
+
+python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 쓸 수 없어 모든 원격 작업이 `ansible.builtin.raw`다(ADR-0005, ADR-0006 §2.8~2.9). modern과 같은 템플릿을 컨트롤러에서
+렌더링해 쓰기·검증·이동 헬퍼로 올리고, 바이너리는 컨트롤러가 검증·캐시한 추출본을 `scp`로 올린 뒤 원격 `sha256sum`으로 비교한다. 진입은 `roles/monitoring/tasks/legacy.yml`(`host_agents_is_legacy`일 때 `main.yml`이 import).
+
+- **경로 선택**: 프로브(`MON-021`)가 읽은 `/etc/redhat-release`의 메이저 버전 6/7이면 raw 경로다(`MON-022`). 인벤토리 변수 `raw_provisioning_path`(참/거짓)가 있으면 자동 판별보다 우선하고, 참인데 릴리스가 CentOS 6/7이 아니면 짐작하지 않고 실패한다.
+  `playbooks/common/detect_raw_path.yml`은 같은 규칙을 다른 플레이용 사실(`_raw_path_effective`)로 내놓는다.
+- **버전 행**: CentOS 6은 `host_agents_versions.legacy_el6`(otelcol-contrib 0.119.0)을, 그 밖은 `default` 행을 쓴다. 두 행과 체크섬은 `agent_binary` 롤의 표 한 곳이다(BAK-001). 만료일 `2027-12-31`이 지나면 `MON-110`이 경고만 낸다.
+- **`--check`**: 읽기 전용 프로브(`MON-100`·`MON-101`)만 실행하고 변경 태스크는 건너뛴다. 변경 예정은 diff와 요약으로만 보이고(`MON-102`·`MON-103`·`MON-107`), 시크릿 내용은 출력하지 않는다.
+- **멱등**: 원격 해시·모드·소유자가 같으면 `ok`이고 재시작·업로드가 없다. 두 번째 실행은 `changed=0`이다.
+- **번호 대역**: CentOS 6 전용만 `MON-1xx`(`MON-110~122`), 두 OS 공유·CentOS 7 전용은 `MON-2xx`. 공용 raw 헬퍼는 번호를 유지한다(파일 전달 `MON-100~109`, 설치 디렉터리·스모크·symlink `MON-210~212`).
+- **공용 헬퍼(백업·Service Address Pin 재사용)**: 규칙 `plugins/module_utils/raw_provisioning.py`(필터 `ppzxc.provisioning.raw_*`), 파일 전달 롤 `ppzxc.provisioning.raw_provisioning`(`tasks_from: upload`, 입력 `_raw_dest`·`_raw_owner`·`_raw_group`·`_raw_mode`·`_raw_content` 또는 `_raw_src`+`_raw_sha256`, 선택 `_raw_validate`·`_raw_secret`·`_raw_handler`),
+  바이너리 전달·교체 `ppzxc.provisioning.agent_binary`(`tasks_from: raw_deliver | raw_switch`, 변수는 modern `deliver`와 같다).
+  공용 롤 안의 `role_path`는 그 롤이므로 호출 롤의 템플릿 경로는 호출 쪽 사실로 넘긴다(monitoring은 `_monitoring_role_path`).
+- **카나리 런북**: 첫 CentOS 6/7 호스트에 실제로 적용하기 전에 `ansible -m raw -a 'cat /etc/redhat-release' <host>`로 접속(CentOS 6 OpenSSH 5.3은 `ssh-rsa`만 지원)을 확인하고, `--check --diff`로 `MON-102/103/107` 출력을 본 뒤 한 대에 적용하고 재실행해 `changed=0`을 확인한다.
+  `scp` 업로드(`MON-104`)는 대상 `sshd`의 sftp 서브시스템이 필요하고, 키 없는 호스트는 컨트롤러에 `sshpass`가 있어야 한다(`MON-109`).
 
 ## 태스크
 
@@ -102,3 +119,34 @@
 | `MON-065` | `Deploy otelcol secrets env file (0600, no_log, no diff)` | `ansible.builtin.template` | modern | Checksum 비교 (`no_log`, `diff: false`) |
 | `MON-066` | `Reload systemd units when the otelcol unit changed` | `ansible.builtin.systemd` | modern | 유닛 변경 시에만 실행 (`daemon_reload`) |
 | `MON-068` | `Remove the obsolete rsyslog container rule (container logs are read from json-file)` | `ansible.builtin.file` | modern | 파일이 없으면 `ok` (이전 journald 드라이버 구현이 둔 규칙만 제거, 변경 시 `Restart rsyslog` 핸들러) |
+| `MON-100` | `Probe remote hash and mode of the target file (raw, read-only)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `changed_when: false`, `check_mode: false` (ADR-0005 sentinel 입력) |
+| `MON-101` | `Read the remote file for the check-mode diff (raw, read-only, never for secrets)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | 읽기 전용, `check_mode: false`, check 모드·비시크릿 파일에서만 실행 |
+| `MON-102` | `Show controller-rendered vs remote diff in check mode (secret files excluded)` | `ansible.builtin.debug` | legacy_el6, legacy_el7 | 읽기 전용 (unified diff 출력, 시크릿 env 제외) |
+| `MON-103` | `Report a secret file change in check mode without its content` | `ansible.builtin.debug` | legacy_el6, legacy_el7 | 읽기 전용 (내용 없이 변경 예정 여부만 출력) |
+| `MON-109` | `Assert sshpass and a password are available for a keyless upload` | `ansible.builtin.command` | legacy_el6, legacy_el7 | 읽기 전용 (`sshpass -V`, `check_mode: false`, SSH 키가 없을 때만. `sshpass`가 없거나 비밀번호가 비어 있으면 업로드 전에 호스트 실패) |
+| `MON-104` | `Upload the pinned binary to a staging path with scp from the controller` | `ansible.builtin.command` | legacy_el6, legacy_el7 | 원격 sha256/mode sentinel 불일치 시에만 실행, check 모드 스킵, 실패 시 진단을 위해 `no_log` 없음(키 파일 경로만 노출, 내용 아님) |
+| `MON-105` | `Verify the staged binary against the pinned SHA256 and install it atomically (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | 원격 sha256/mode sentinel 불일치 시에만 실행, 해시 불일치 시 실패(대상 불변), check 모드 스킵 |
+| `MON-106` | `Push the small file via write-temp/validate/move (raw, base64)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | ADR-0005 sentinel (`raw_push_changed`), check 모드 스킵, 시크릿은 `no_log` |
+| `MON-107` | `Report the planned binary upload in check mode` | `ansible.builtin.debug` | legacy_el6, legacy_el7 | 읽기 전용 (check 모드에서만, 변경 예정 여부 출력) |
+| `MON-108` | `Remove the staged upload after a failed upload or install (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | rescue 전용 (`rm -f` 스테이징 파일 후 실패 유지, `changed_when`/`failed_when` 선언) |
+| `MON-110` | `Warn when the legacy_el6 version row is past its expiry date` | `ansible.builtin.debug` | legacy_el6 | 읽기 전용, `tags: [always]`. `host_agents_today`(vars, 컨트롤러 UTC) > `host_agents_version_expiry.legacy_el6`(2027-12-31)이면 `host_agents_warn` 필터로 실제 Ansible `[WARNING]`을 출력(실패 아님) |
+| `MON-114` | `Disable the journald receiver on CentOS 6 (no journald)` | `ansible.builtin.set_fact` | legacy_el6 | 순수 함수 (CentOS 6에는 journald가 없어 항상 `false`) |
+| `MON-119` | `Deploy SysV init script for otelcol-contrib (raw, runs as root)` | `ansible.builtin.import_role (raw_provisioning)` | legacy_el6 | sentinel (`/etc/init.d/otelcol-contrib`, `0755`, `bash -n` 검증). root 실행, secrets env를 `set -a`로 적재, `start`는 stdin(`</dev/null`)·stdout·stderr를 모두 끊어 raw 세션을 붙잡지 않음. 변경 시 `Restart otelcol-contrib (raw)`(CentOS 6은 `service … restart`, 직후 `MON-216` 생존 확인). init `start`는 `setsid`로 세션·제어 터미널과 분리해(pty 세션 종료 시 SIGHUP 경쟁 방지, nohup 폴백 없음) 기동하고, 기동 후 `otelcol_sysv_start_grace`(3초) 뒤 PID가 죽어 있으면 로그 꼬리(20줄)와 함께 0이 아닌 종료코드, `stop`은 TERM 후 `otelcol_sysv_stop_timeout`(30초, pidfile은 `otelcol_sysv_pid_path`)까지 기다리고 KILL 뒤에도 소멸을 확인(못 하면 실패, `restart`는 거기서 중단) |
+| `MON-121` | `Ensure otelcol-contrib is started and enabled via chkconfig (raw, sentinel)` | `ansible.builtin.raw` | legacy_el6 | `raw_sysv_service_cmd`: `service status` 실패 시에만 `start`, `chkconfig --list`에 `3:on`이 없을 때만 `chkconfig --add` + `on` |
+| `MON-122` | `Deploy logrotate configuration for the collector log on CentOS 6 (raw)` | `ansible.builtin.import_role (raw_provisioning)` | legacy_el6 | sentinel (`/etc/logrotate.d/otelcol-contrib`, `0644`). `/var/log/otelcol-contrib.log`(init 스크립트의 `LOGFILE`)을 `copytruncate`로 주간 회전(재시작 불필요, logrotate 3.7.8 호환 옵션만) |
+| `MON-200` | `Assert OpenObserve endpoint is configured without a trailing slash` | `ansible.builtin.assert` | legacy_el6, legacy_el7 | 읽기 전용 (MON-060과 같은 조건) |
+| `MON-201` | `Detect rsyslog (raw, read-only; journald is collected only where rsyslog is absent)` | `ansible.builtin.raw` | legacy_el7 | `changed_when: false`, `check_mode: false` (`/usr/sbin`·`/sbin`) |
+| `MON-202` | `Decide whether the journald receiver is needed` | `ansible.builtin.set_fact` | legacy_el7 | 순수 함수 |
+| `MON-203` | `Ensure otelcol persistent storage directory exists (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `raw_dir_cmd` sentinel (경로·모드·소유자 일치 시 `ok`) |
+| `MON-204` | `Ensure otelcol config and secrets directories exist (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `raw_dir_cmd` sentinel (`0750`/`0700`, root) |
+| `MON-206` | `Deploy otelcol secrets env file (raw, 0600, no_log, no diff)` | `ansible.builtin.import_role (raw_provisioning)` | legacy_el6, legacy_el7 | ADR-0005 sentinel(`raw_provisioning` 롤 `upload`), `_raw_secret`: check 모드에서도 내용 비노출, `no_log` |
+| `MON-207` | `Deploy OpenTelemetry Collector configuration (raw, validated with the new binary)` | `ansible.builtin.import_role (raw_provisioning)` | legacy_el6, legacy_el7 | sentinel + 새 버전 바이너리 `validate`(임시 파일 검증 후 mv, `host_agents_version_row` 행). modern과 같은 템플릿 렌더링 결과(CentOS 6은 `sending_queue` legacy_el6 분기) |
+| `MON-208` | `Deliver pinned OpenTelemetry Collector Contrib binary (raw)` | `ansible.builtin.include_role (agent_binary)` | legacy_el6, legacy_el7 | `host_agents_version_row` 행(CentOS 6은 v0.119.0) 컨트롤러 캐시 → scp 업로드, 원격 sha256sum(추출 바이너리 해시) 불일치 시에만 실행 (`MON-040`~`043`, `MON-100`~`108`, `MON-210`~`211`) |
+| `MON-209` | `Switch otelcol-contrib install symlink to the delivered version (raw)` | `ansible.builtin.include_role (agent_binary)` | legacy_el6, legacy_el7 | 설정 검증 뒤 `MON-212` (스모크 테스트 실패 시 도달하지 않음) |
+| `MON-210` | `Ensure the versioned install directory exists (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `raw_dir_cmd` sentinel (`0755`) |
+| `MON-211` | `Smoke-test the delivered binary on the host (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `<binary> --version`(restic류는 `version`) 비정상 종료 시 호스트 실패, symlink 불변. check 모드 스킵 |
+| `MON-212` | `Point the install symlink at the new version (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `raw_switch_binary_cmd`: readlink 비교 후 원자적 교체, 일반 파일 바이너리는 `legacy-<binary>`로 보존, 현재+직전만 보존. 변경 시에만 핸들러 |
+| `MON-213` | `Deploy systemd unit for otelcol-contrib (raw, runs as root)` | `ansible.builtin.import_role (raw_provisioning)` | legacy_el7 | sentinel. root 실행 + `NoNewPrivileges`/`ProtectSystem=full`/`ProtectHome`/`PrivateTmp`. 변경 시 `Reload systemd daemon (raw)` + `Restart otelcol-contrib (raw)` |
+| `MON-214` | `Apply pending reload and restart before enabling` | `ansible.builtin.meta` | legacy_el6, legacy_el7 | 유닛/init 스크립트 변경 시에만 daemon-reload·재시작 (`flush_handlers`) |
+| `MON-215` | `Ensure otelcol-contrib is enabled and started (raw, sentinel)` | `ansible.builtin.raw` | legacy_el7 | `raw_service_cmd`: `is-enabled`/`is-active` 확인 후에만 enable/start (systemd 219에는 `enable --now`가 없음) |
+| `MON-216` | `Verify otelcol-contrib stayed alive after restart (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `Restart otelcol-contrib (raw)` 핸들러와 같은 topic을 listen하는 핸들러(`include_tasks`)가 재시작 뒤 `otelcol_alive_grace_seconds`(기본 5초) 대기 후 CentOS 6 `service status`, CentOS 7 `systemctl is-active`를 확인. 죽었으면 `start`를 1회 재시도·재확인하고, 그래도 죽어 있으면 로그 꼬리(`tail -n 20`/`journalctl -n 20`)와 함께 그 호스트만 실패(나머지 호스트는 계속). 변경이 없으면 핸들러가 돌지 않아 실행되지 않음(`changed=0` 유지), `changed_when: false`. 재시작 핸들러는 종료코드를 삼키고(`failed_when: false`) 실패 판정은 이 핸들러가 전담. EL7은 `activating`(auto-restart) 동안 대기 후 재확인. 기본값 근거는 `roles/monitoring/defaults/main.yml`. modern 경로는 대상 아님 |
