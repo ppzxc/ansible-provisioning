@@ -1,0 +1,11 @@
+# Ansible managed
+[Unit]
+Description=Host Agents daily backup schedule
+
+[Timer]
+OnCalendar=*-*-* 02:07:00
+Persistent=true
+Unit=host-agents-backup.service
+
+[Install]
+WantedBy=timers.target

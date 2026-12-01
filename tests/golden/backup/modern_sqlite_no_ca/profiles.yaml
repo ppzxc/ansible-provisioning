@@ -1,0 +1,32 @@
+# Ansible managed — resticprofile 프로파일 (ADR-0006 §2.4). 시크릿은 포함하지 않는다(/etc/restic/env, /etc/restic/password).
+version: "1"
+
+# resticprofile show는 restic 바이너리의 존재를 요구하므로, 아직 symlink가 교체되기 전에도 검증되도록 버전 디렉터리의 경로를 가리킨다.
+global:
+  restic-binary: "/opt/host-agents/restic/0.19.1/restic"
+
+default:
+  repository: "s3:https://rustfs.example.com:9000/backup-prod-host-a"
+  password-file: "/etc/restic/password"
+  cache-dir: "/var/cache/restic"
+  status-file: "/var/lib/host-agents/restic-status.json"
+  backup:
+    # 스냅샷 host 라벨은 OS hostname이 아니라 Inventory Hostname(관리번호, 예: host-a)으로 고정한다.
+    host: "host-a"
+    source:
+      - "/etc"
+      - "/var/backups/host-agents-sqlite"
+    exclude:
+      - "/home/*/.cache"
+      - "**/node_modules"
+      - "*.tmp"
+      - "*.swp"
+      - "/etc/restic/password"
+      - "/data/tmp"
+    exclude-caches: true
+    retry-lock: 30m
+    run-before:
+      - "/usr/local/sbin/host-agents-backup-event start"
+      - "/usr/local/sbin/host-agents-sqlite-snapshot /var/backups/host-agents-sqlite '/srv/app one/data.db' /var/lib/app/state.sqlite3"
+    run-finally:
+      - "/usr/local/sbin/host-agents-backup-event finish host-a"
