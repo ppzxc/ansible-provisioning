@@ -20,6 +20,13 @@ restic은 단일 파일 `.bz2` 릴리스(`_deliver_format: bz2`), resticprofile�
 - 호스트별 repo는 `s3:<rustfs_endpoint>/<rustfs_bucket>`(버킷 루트). 버킷은 호스트(액세스 키)마다 하나이며 규칙 `<rustfs_bucket_prefix>-<inventory_hostname>`(이름 규칙 밖인 호스트는 Asset 문서 `agents.backup.bucket`).
 - 변수 이름은 infra-automation과 같다(ADR-0001): `backup_*`, `rustfs_*`, `o2_*`.
 
+## 검증
+
+- 단위: `tests/test_backup*.py`(템플릿 렌더링, 태스크를 떼어 로컬에서 실행, 진짜 restic이 있으면 repo 초기화·훅). 골든은 `tests/golden/backup/`.
+- molecule `backup`(새 검증): Rocky 9 컨테이너(Backup Only 그룹)에 설치와 설정을 적용하고 S3 대신 로컬 repo(`backup_repository_override`, 테스트 전용)를 쓴다.
+  두 번째 실행은 `changed=0`(repo를 다시 초기화하지 않는다)이고 verify가 타이머·symlink·프로파일·repo·백업 1회 결과를 본다. 등록 이벤트는 OpenObserve가 없어 끈다(`backup_inventory_event_enabled`).
+- `agent_binary`의 전환(`switch`)은 호출자가 `_deliver_agent`·`_deliver_version`을 넘기면 그 바이너리의 경로를 다시 구한다. restic과 resticprofile을 연달아 전달한 뒤 각각 전환할 때 필요하다.
+
 ## 백업 표준
 
 | 구분 | 경로 / 값 |

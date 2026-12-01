@@ -5,7 +5,7 @@ enable_backup: true
 # RustFS(S3) 연결. 우선순위: Extra variables/group_vars > OpenBao inventory/services/rustfs(url·region) > 아래 기본값.
 # 저장소가 공개(PUBLIC)라 내부 도메인을 Git에 두지 않는다 — 평상시에는 OpenBao Service 문서에 넣는다.
 # 호스트별 repo: s3:<rustfs_endpoint>/<rustfs_bucket> (버킷 루트)
-rustfs_endpoint: "{{ (host_agents_services | default({})).rustfs.url | default('', true) }}"        # 예: https://rustfs.example.internal:9000 (끝 슬래시 금지)
+rustfs_endpoint: "{{ (host_agents_services | default({})).rustfs.url | default('', true) }}"        # 예: https://rustfs.example.com:9000 (끝 슬래시 금지)
 # 버킷은 호스트(액세스 키)마다 하나다. 해석 순서: Extra variables > Asset 문서의 agents.backup.bucket(이름 규칙 밖인 이전·개명 호스트만) >
 # 규칙 <rustfs_bucket_prefix>-<inventory_hostname>. 공용 버킷은 키 하나로 둘 수 없다(스키마가 S3 이름 규칙을 검증한다).
 # Deploy는 MON-033이 만든 host_agents_inputs.backup_bucket, Repo Maintenance는 BAK-088이 Asset 문서에서 읽어 backup_asset_bucket에 둔다.

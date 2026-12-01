@@ -225,7 +225,9 @@
         apply:
           tags: [agents_install, backup]
       vars:
+        _deliver_agent: restic
         _deliver_binary: restic
+        _deliver_version: "{{ host_agents_versions['default'].restic }}"
         _deliver_handler: Refresh backup tooling
 
     - name: "[BAK-031] Switch resticprofile install symlink to the delivered version"
@@ -235,7 +237,9 @@
         apply:
           tags: [agents_install, backup]
       vars:
+        _deliver_agent: resticprofile
         _deliver_binary: resticprofile
+        _deliver_version: "{{ host_agents_versions['default'].resticprofile }}"
         _deliver_handler: Refresh backup tooling
 
     - name: "[BAK-040] Deploy backup systemd service"

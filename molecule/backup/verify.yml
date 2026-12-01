@@ -1,0 +1,91 @@
+---
+# [VERIFY-BAK-NNN] 표식이 있는 태스크가 docs/spec/backup.md의 행을 검증한다(scripts/validate_specs.py).
+- name: Verify the backup role on Rocky 9 (Backup Only host, local repository)
+  hosts: all
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Gather what the checks need
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - /usr/local/bin/restic
+        - /usr/local/bin/resticprofile
+        - /usr/local/bin/otelcol-contrib
+        - /etc/restic/env
+        - /etc/restic/profiles.yaml
+        - /etc/restic/password
+        - /var/lib/molecule-restic-repo/config
+        - /etc/systemd/system/host-agents-backup.timer
+        - /etc/cron.d/host-agents-backup
+      register: _st
+
+    - name: Index the stats by path
+      ansible.builtin.set_fact:
+        st: "{{ dict(_st.results | map(attribute='item') | zip(_st.results | map(attribute='stat'))) }}"
+
+    - name: "[VERIFY-BAK-043] The backup timer is enabled and active"
+      ansible.builtin.command: "systemctl {{ item }} host-agents-backup.timer"  # noqa: command-instead-of-module
+      loop: [is-enabled, is-active]
+      changed_when: false
+
+    - name: "[VERIFY-BAK-041] The timer is persistent and the cron schedule does not exist on a systemd host"
+      ansible.builtin.assert:
+        that:
+          - st['/etc/systemd/system/host-agents-backup.timer'].exists
+          - not st['/etc/cron.d/host-agents-backup'].exists
+        quiet: true
+
+    - name: "[VERIFY-BAK-030] The restic symlink points into the versioned directory"
+      ansible.builtin.assert:
+        that:
+          - st['/usr/local/bin/restic'].islnk
+          - st['/usr/local/bin/restic'].lnk_source is match('^/opt/host-agents/restic/[0-9.]+/restic$')
+        quiet: true
+
+    - name: "[VERIFY-BAK-031] The resticprofile symlink points into the versioned directory"
+      ansible.builtin.assert:
+        that:
+          - st['/usr/local/bin/resticprofile'].islnk
+          - st['/usr/local/bin/resticprofile'].lnk_source is match('^/opt/host-agents/resticprofile/[0-9.]+/resticprofile$')
+        quiet: true
+
+    - name: "[VERIFY-BAK-022] The credentials and the profile are private (0600) and a Backup Only host has no otelcol"
+      ansible.builtin.assert:
+        that:
+          - st['/etc/restic/env'].mode == '0600'
+          - st['/etc/restic/password'].mode == '0600'
+          - st['/etc/restic/profiles.yaml'].mode == '0600'
+          - not st['/usr/local/bin/otelcol-contrib'].exists
+        quiet: true
+
+    - name: "[VERIFY-BAK-024] The profile shows with the delivered resticprofile"
+      ansible.builtin.command: /usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default show
+      changed_when: false
+
+    - name: "[VERIFY-BAK-052] The repository was initialised once and is readable"
+      ansible.builtin.shell: |
+        set -a; . /etc/restic/env; set +a
+        /usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default cat config
+      changed_when: false
+      when: st['/var/lib/molecule-restic-repo/config'].exists
+
+    - name: "[VERIFY-BAK-052] The local repository exists"
+      ansible.builtin.assert:
+        that: st['/var/lib/molecule-restic-repo/config'].exists
+        quiet: true
+
+    - name: "[VERIFY-BAK-026] A backup run writes a snapshot and one successful result line"
+      ansible.builtin.shell: |
+        set -a; . /etc/restic/env; set +a
+        /usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default backup
+        /usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default snapshots --json > /tmp/snapshots.json
+        grep -c '"id"' /tmp/snapshots.json
+        tail -n 1 /var/log/host-agents/backup.jsonl
+      register: _backup
+      changed_when: false
+
+    - name: "[VERIFY-BAK-026] The result line says success"
+      ansible.builtin.assert:
+        that: "'\"success\":true' in _backup.stdout | replace(' ', '')"
+        quiet: true

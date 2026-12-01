@@ -73,7 +73,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [monitoring, service_address_pin]
+        scenario: [monitoring, service_address_pin, backup]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

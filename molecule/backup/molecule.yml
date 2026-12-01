@@ -1,0 +1,46 @@
+---
+# backup 시나리오(새 검증): systemd가 도는 Rocky 9 컨테이너에 백업 에이전트 설치·설정을 적용한다. 호스트는 Backup Only 그룹이라 수집(otelcol)은 건너뛰고 백업만 받는다.
+# RustFS(S3) 대신 컨테이너 안 로컬 repo(backup_repository_override)를 쓴다. 두 번째 실행이 changed=0이고 repo를 다시 초기화하지 않는지 본다.
+# 컨트롤러가 restic·resticprofile 릴리스를 GitHub에서 받는다(고정 버전·SHA256, ~/.cache/host-agents에 캐시). 외부 접속은 그것뿐이다.
+driver:
+  name: docker
+platforms:
+  - name: backup-rocky9
+    image: provisioning-test-rockylinux9:local
+    dockerfile: ../images/rockylinux9.Dockerfile
+    pre_build_image: false
+    command: ""
+    privileged: true
+    cgroupns_mode: host
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    groups: [servers, host_agents_backup_only]
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      collections_path: ${MOLECULE_PROJECT_DIRECTORY}/collections
+      interpreter_python: auto_silent
+  inventory:
+    group_vars:
+      all:
+        deployment_environment: production
+        # 입력 출처는 로컬 인벤토리 변수(OpenBao 없음). 값은 모두 가명이다. Backup Only라 수집 토큰은 없다.
+        host_agents_local_docs:
+          "inventory/assets/+": {description: Fake host}
+          "secrets/assets/+/agents":
+            rustfs_access_key: fake-access-0004
+            rustfs_secret_key: fake-secret-0005
+            restic_password: fake-restic-0006
+          "inventory/services/openobserve": {url: "https://o2.example.com:5080", org: default}
+          "inventory/services/rustfs": {url: "https://s3.example.com", region: fake-region-1}
+        # 로컬 repo 대체: S3 대신 컨테이너 안 디렉터리. 등록 이벤트는 OpenObserve가 없어 끈다.
+        backup_repository_override: /var/lib/molecule-restic-repo
+        backup_inventory_event_enabled: false
+  playbooks:
+    converge: converge.yml
+    verify: verify.yml
+verifier:
+  name: ansible
+scenario:
+  test_sequence: [dependency, create, converge, idempotence, verify, destroy]

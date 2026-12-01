@@ -199,7 +199,7 @@ def test_a_backup_only_host_skips_every_otelcol_task_and_needs_no_collection_tok
     data = yaml.safe_load(inv.read_text())
     data["all"]["children"]["host_agents_backup_only"] = {"hosts": {"host-n1": {}}}
     inv.write_text(yaml.safe_dump(data))
-    res, _ = run_entry(tmp_path, host, inv, target="host-n1", tags="all")
+    res, _ = run_entry(tmp_path, host, inv, target="host-n1", tags="all", extra_vars={"enable_backup": False})
     assert res.returncode == 0, res.stdout + res.stderr
     otel_ids = {
         m for t in _tasks("main.yml") if "block" not in t for m in re.findall(r"\[(MON-\d{3}(?:-[A-Z]+)?)\]", _name(t))

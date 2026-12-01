@@ -4,12 +4,17 @@ endpoint guard (BAK-010), conditional paths (BAK-011), schedule tasks (BAK-040..
 Helpers come from test_backup.py (templates rendered / tasks executed through a local playbook).
 """
 
+import hashlib
 import json
+import re
+import subprocess
+import tarfile
 
 import pytest
 import yaml
 from test_backup import ROLE, _run, _task, _tasks, _vars
 
+ENTRY = ROLE.parents[5] / "playbooks" / "host_agents.yml"
 ROLE_MAIN = ROLE / "tasks" / "main.yml"
 
 
@@ -43,7 +48,9 @@ def test_restic_and_resticprofile_use_the_shared_deliver_and_switch_tasks_with_t
     for prefix, binary in (("[BAK-030]", "restic"), ("[BAK-031]", "resticprofile")):
         sw = _task(prefix)
         assert sw["ansible.builtin.include_role"]["tasks_from"] == "switch"
-        assert sw["vars"] == {"_deliver_binary": binary, "_deliver_handler": "Refresh backup tooling"}
+        assert sw["vars"]["_deliver_binary"] == sw["vars"]["_deliver_agent"] == binary
+        assert sw["vars"]["_deliver_handler"] == "Refresh backup tooling"
+        assert f"host_agents_versions['default'].{binary}" in sw["vars"]["_deliver_version"]
     handlers = {h["name"] for h in yaml.safe_load((ROLE / "handlers" / "main.yml").read_text(encoding="utf-8"))}
     assert {"Refresh backup tooling", "Reload systemd for backup units"} <= handlers
 
@@ -166,3 +173,116 @@ def test_the_repository_is_the_host_bucket_root_unless_the_local_test_seam_is_se
     )
     assert res.returncode == 0, res.stdout + res.stderr
     assert out.read_text() == expected
+
+
+def _listed(tmp_path, tag):
+    """BAK ids of the backup tasks the entry playbook would run under `--tags <tag>` (nothing is executed)."""
+    res = subprocess.run(
+        [
+            "ansible-playbook",
+            "-i",
+            str(ENTRY.parent.parent / "inventory" / "hosts.yml"),
+            str(ENTRY),
+            "-e",
+            "target_hosts=host-a",
+            "--tags",
+            tag,
+            "--list-tasks",
+        ],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=ENTRY.parent.parent,
+        timeout=300,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    return set(re.findall(r"\[(BAK-\d{3})\]", res.stdout))
+
+
+@pytest.mark.spec("BAK-003")
+@pytest.mark.spec("BAK-050")
+@pytest.mark.spec("BAK-052")
+@pytest.mark.spec("BAK-061")
+def test_config_only_runs_neither_install_nor_repo_init_nor_the_registration_event(tmp_path):
+    config = _listed(tmp_path, "agents_config")
+    assert {"BAK-024", "BAK-022"} <= config
+    assert not config & {
+        "BAK-003",
+        "BAK-004",
+        "BAK-030",
+        "BAK-031",
+        "BAK-040",
+        "BAK-050",
+        "BAK-051",
+        "BAK-052",
+        "BAK-060",
+        "BAK-061",
+    }
+    backup = _listed(tmp_path, "backup")
+    assert {"BAK-003", "BAK-004", "BAK-024", "BAK-043", "BAK-052", "BAK-061"} <= backup
+
+
+@pytest.mark.spec("BAK-030")
+@pytest.mark.spec("BAK-031")
+def test_two_agents_delivered_first_are_each_switched_to_their_own_version(tmp_path):
+    """restic and resticprofile are delivered back to back and switched later: the second delivery must not hijack the first switch."""
+    releases = {}
+    for name, version in (("alpha", "1.0.0"), ("beta", "2.0.0")):
+        src = tmp_path / f"{name}-src"
+        src.mkdir()
+        exe = src / name
+        exe.write_text(f"#!/bin/sh\necho {name}\n")
+        exe.chmod(0o755)
+        tar = tmp_path / f"{name}_{version}.tar.gz"
+        with tarfile.open(tar, "w:gz") as t:
+            t.add(exe, arcname=name)
+        releases[name] = (version, tar, hashlib.sha256(tar.read_bytes()).hexdigest())
+
+    def call(name, tasks_from):
+        version, tar, sha = releases[name]
+        return {
+            "ansible.builtin.include_role": {"name": "ppzxc.provisioning.agent_binary", "tasks_from": tasks_from},
+            "vars": {
+                "_deliver_agent": name,
+                "_deliver_binary": name,
+                "_deliver_version": version,
+                "_deliver_url": f"file://{tar}",
+                "_deliver_sha256": sha,
+                "_deliver_handler": "noop",
+            },
+        }
+
+    ids = {"id -un": "owner", "id -gn": "group"}
+    owner, group = (subprocess.run(c.split(), capture_output=True, text=True, check=False).stdout.strip() for c in ids)
+    extra = {
+        "host_agents_os_arch": "amd64",
+        "host_agents_cache_dir": str(tmp_path / "cache"),
+        "host_agents_install_root": str(tmp_path / "opt"),
+        "host_agents_bin_dir": str(tmp_path / "bin"),
+        "host_agents_owner": owner,
+        "host_agents_group": group,
+    }
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "extra.yml").write_text(yaml.safe_dump(extra))
+    play = {
+        "hosts": "localhost",
+        "connection": "local",
+        "gather_facts": False,
+        "become": False,
+        "tasks": [call("alpha", "deliver"), call("beta", "deliver"), call("alpha", "switch"), call("beta", "switch")],
+        "handlers": [{"name": "noop", "ansible.builtin.debug": {"msg": "noop"}}],
+    }
+    (tmp_path / "pb.yml").write_text(yaml.safe_dump([play]))
+    res = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(tmp_path / "pb.yml"), "-e", f"@{tmp_path / 'extra.yml'}"],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=ROLE.parents[5],
+        timeout=300,
+        check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert (tmp_path / "bin" / "alpha").readlink() == tmp_path / "opt" / "alpha" / "1.0.0" / "alpha"
+    assert (tmp_path / "bin" / "beta").readlink() == tmp_path / "opt" / "beta" / "2.0.0" / "beta"

@@ -1,6 +1,24 @@
 ---
 # deliver.yml 이후 symlink 교체와 정리 (ADR-0006 §2.8). 호출 전에 새 바이너리로 설정 검증이 끝나 있어야 한다.
 # 일반 파일로 남은 기존 바이너리(예: 0.108.0)는 삭제하지 않고 <agent_dir>/legacy-<binary>로 보존한다(최초 전환 롤백용).
+# 한 호출자가 여러 바이너리를 먼저 모두 전달한 뒤 하나씩 전환하면(backup: restic, resticprofile) 경로 fact는 마지막 전달의 것이다.
+# 호출자가 _deliver_agent·_deliver_version을 넘기면 이 바이너리의 경로와 현재 symlink 상태를 다시 구한다(넘기지 않으면 직전 전달의 fact를 쓴다).
+- name: Re-derive the paths and the current symlink of this binary
+  when: _deliver_version is defined
+  block:
+    - name: Set the paths of the binary to switch
+      ansible.builtin.set_fact:
+        _deliver_agent_dir: "{{ host_agents_install_root }}/{{ _deliver_agent }}"
+        _deliver_version_dir: "{{ host_agents_install_root }}/{{ _deliver_agent }}/{{ _deliver_version }}"
+        _deliver_new_path: "{{ host_agents_install_root }}/{{ _deliver_agent }}/{{ _deliver_version }}/{{ _deliver_binary }}"
+        _deliver_link: "{{ host_agents_bin_dir }}/{{ _deliver_binary }}"
+
+    - name: Read the current install symlink of the binary to switch
+      ansible.builtin.stat:
+        path: "{{ _deliver_link }}"
+        follow: false
+      register: _deliver_current
+
 - name: "[MON-050] Preserve a pre-existing regular-file binary before the first symlink switch"
   ansible.builtin.copy:
     src: "{{ _deliver_link }}"
