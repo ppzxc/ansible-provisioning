@@ -37,6 +37,11 @@ ADDED = {
 EL6_ONLY = {"system.cpu.logical.count"}
 
 
+def _host_has_swap():
+    with open("/proc/swaps") as f:
+        return len(f.read().splitlines()) > 1
+
+
 def _scrape(binary, tmp_path, os_path):
     cfg, _ = base._render_config(tmp_path, host_agents_os_path=os_path)
     rcv = dict(cfg["receivers"]["hostmetrics"], collection_interval="1s")
@@ -74,7 +79,9 @@ def test_real_collector_emits_the_added_host_metrics_and_keeps_the_existing_ones
     binary = env._binary(version)
     os_path = env.VERSIONS[version][1]
     names = _scrape(binary, tmp_path, os_path)
-    assert names >= ADDED, ADDED - names
+    # the paging scraper emits utilization only when the host has swap (CI runners often have none)
+    expected = ADDED if _host_has_swap() else ADDED - {"system.paging.utilization"}
+    assert names >= expected, expected - names
     assert names >= EXISTING, EXISTING - names
     if os_path == "legacy_el6":
         assert names >= EL6_ONLY
