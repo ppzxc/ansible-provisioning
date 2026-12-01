@@ -18,7 +18,7 @@ def tcpcheck_targets(
     roster: Sequence[str],
     endpoints_by_host: Mapping[str, Any] | None,
     endpoint: str = "ssh",
-    skip_unregistered: bool = False,  # noqa: FBT001, FBT002 - Jinja 필터는 위치 인자도 받는다
+    skip_unregistered: bool = False,
 ) -> list[str]:
     """roster 순서대로 'address:port' 목록을 만든다. 실행 범위(target_hosts)와 무관하다.
 
@@ -43,7 +43,7 @@ def tcpcheck_targets(
             or _blank(ep.get("address"))
             or isinstance(port, bool)
             or not re.fullmatch(r"[0-9]{1,5}", str(port).strip())
-            or not 1 <= int(str(port).strip()) <= 65535  # noqa: PLR2004
+            or not 1 <= int(str(port).strip()) <= 65535
         ):
             missing.append(name)
             continue

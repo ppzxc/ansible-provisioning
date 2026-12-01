@@ -129,7 +129,11 @@ def _run_tasks(tmp_path, fake, servers, checker="chk", excluded=(), others=(), e
         ),
         check=False,
     )
-    out = {h: json.loads((tmp_path / f"targets-{h}.json").read_text()) for h in hosts if (tmp_path / f"targets-{h}.json").exists()}
+    out = {
+        h: json.loads((tmp_path / f"targets-{h}.json").read_text())
+        for h in hosts
+        if (tmp_path / f"targets-{h}.json").exists()
+    }
     return res, out
 
 

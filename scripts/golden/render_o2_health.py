@@ -23,13 +23,22 @@ ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
 TEMPLATES = ("env", "service", "timer")
 # IA 출력에서 공개 저장소에 둘 수 없는 문자열 -> 가명. 롤 쪽 템플릿이 이미 가명이라 골든만 치환한다.
-PSEUDONYMS = {"https://" + "github.com/ppzxc/infra-automation/blob/main/docs/runbooks/alerts.md": "https://example.com/runbooks/alerts.md"}
+PSEUDONYMS = {
+    "https://"
+    + "github.com/ppzxc/infra-automation/blob/main/docs/runbooks/alerts.md": "https://example.com/runbooks/alerts.md"
+}
 
 CASES: dict[str, dict[str, Any]] = {
     "no_token": {"_alert_notify": {"url": "https://hook.example.com/notify-0001"}},
-    "token_default_header": {"_alert_notify": {"url": "https://hook.example.com/notify-0001", "token": "tok-fake-0002"}},
+    "token_default_header": {
+        "_alert_notify": {"url": "https://hook.example.com/notify-0001", "token": "tok-fake-0002"}
+    },
     "token_named_header_ca": {
-        "_alert_notify": {"url": "https://hook.example.com/notify-0001", "token": "tok-fake-0002", "auth_header": "X-Alert-Auth"},
+        "_alert_notify": {
+            "url": "https://hook.example.com/notify-0001",
+            "token": "tok-fake-0002",
+            "auth_header": "X-Alert-Auth",
+        },
         "o2_ca_file": "/etc/pki/ca-trust/source/anchors/o2-ca.pem",
         "o2_health_interval": "1min",
         "o2_health_renotify_minutes": 30,
@@ -87,7 +96,9 @@ def main() -> int:
     ia = Path(os.environ["IA_PATH"]).resolve()
     out = Path(sys.argv[1]).resolve()
     shutil.rmtree(out, ignore_errors=True)
-    render_role(ia / "roles" / "monitoring", out, cwd=ia, env={"ANSIBLE_BECOME": "false"})  # IA ansible.cfg는 become이 켜져 있어 root 소유로 쓴다
+    render_role(
+        ia / "roles" / "monitoring", out, cwd=ia, env={"ANSIBLE_BECOME": "false"}
+    )  # IA ansible.cfg는 become이 켜져 있어 root 소유로 쓴다
     for path in out.rglob("*"):
         if path.is_file():
             text = path.read_text(encoding="utf-8")

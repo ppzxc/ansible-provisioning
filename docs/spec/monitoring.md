@@ -2,7 +2,7 @@
 
 수집 에이전트(`otelcol-contrib`)를 다루는 롤 `ppzxc.provisioning.monitoring`. 현대 경로(modern: RHEL 8+/Ubuntu)의 OS 프로브(`MON-020~029`, `MON-039`),
 입력 해석(`MON-030~038`), 기존 exporter 정리(`MON-011~015`), 설치(`MON-001~003`, `MON-054`, `MON-061`), 설정(`MON-004*`, `MON-060~065`, `MON-068`),
-기동(`MON-005`, `MON-006`, `MON-066`)을 갖는다. CentOS 6/7 raw 경로(`MON-100~122`, `MON-200~216`, 아래 "CentOS 6/7 raw 경로")를 갖는다. 도달성·생존 타이머·RAID·시각 동기는 후속 티켓이 같은 ID로 이 표에 더한다.
+기동(`MON-005`, `MON-006`, `MON-066`)을 갖는다. CentOS 6/7 raw 경로(`MON-100~122`, `MON-200~216`, 아래 "CentOS 6/7 raw 경로")를 갖는다. 서버 도달성 대상(`MON-227~229`)과 OpenObserve 생존 타이머(`MON-219~226`)를 갖는다(아래 "검사 호스트 기능"). RAID·시각 동기는 후속 티켓이 같은 ID로 이 표에 더한다.
 태스크 파일: `roles/monitoring/tasks/{main,probe,agents_input}.yml`. 규칙 구현: `plugins/module_utils/host_agents_{inputs,probe}.py`(필터 `ppzxc.provisioning.host_agents_*`).
 
 ## 공용 배포 태스크 (`roles/agent_binary`)
@@ -73,6 +73,20 @@ python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 
   공용 롤 안의 `role_path`는 그 롤이므로 호출 롤의 템플릿 경로는 호출 쪽 사실로 넘긴다(monitoring은 `_monitoring_role_path`).
 - **카나리 런북**: 첫 CentOS 6/7 호스트에 실제로 적용하기 전에 `ansible -m raw -a 'cat /etc/redhat-release' <host>`로 접속(CentOS 6 OpenSSH 5.3은 `ssh-rsa`만 지원)을 확인하고, `--check --diff`로 `MON-102/103/107` 출력을 본 뒤 한 대에 적용하고 재실행해 `changed=0`을 확인한다.
   `scp` 업로드(`MON-104`)는 대상 `sshd`의 sftp 서브시스템이 필요하고, 키 없는 호스트는 컨트롤러에 `sshpass`가 있어야 한다(`MON-109`).
+
+## 검사 호스트 기능 (서버 도달성 · OpenObserve 생존 타이머)
+
+변수 `host_agents_o2_health_checker`(기본 빈 값, 호스트명 하나)가 가리키는 **검사하는 쪽 호스트에만** 붙는다. 비어 있으면 어느 호스트에도 붙지 않는다.
+
+- `tcp_check`(서버 도달성) 대상은 로스터 전체(`servers` 그룹에서 `tcpcheck_excluded`·`host_agents_excluded` 그룹과 변수 `host_agents_tcpcheck_excluded`를 뺀 것)의 ssh Endpoint
+  (`inventory/assets/<관리번호>/endpoints`의 `ssh` 주소·포트)로 만든다. 실행 범위(`target_hosts`)와 무관하다: 한 대만 돌려도 목록은 전체다. Endpoint 문서가 없는 호스트는 경고와 함께
+  빠지고 22나 호스트명으로 짐작하지 않는다. 문서는 있는데 `ssh`가 없거나 주소·포트가 잘못되면, 또 OpenBao 조회가 실패하면(403 등) 그 자리에서 중단한다.
+  `via` Endpoint는 주소를 그대로 쓴다(해석하지 않는다).
+- OpenObserve 생존 타이머(`openobserve-health.timer`)는 5분마다 `OpenObserve /healthz`를 확인하고, 실패하면 OpenBao `secrets/services/alert/notify`의 `url`(선택 `token`·`auth_header`,
+  기본 헤더 이름 `X-NANOIT-ACCESS`)로 OpenObserve를 거치지 않고 P1을 직접 보낸다. 같은 장애는 `o2_health_renotify_minutes`(기본 60)마다만 다시 통지하고 복구 통지는 없다.
+  검사 호스트가 modern 경로가 아니면 조용히 건너뛰지 않고 중단한다(`MON-219`).
+- 규칙 구현: `plugins/module_utils/host_agents_tcpcheck.py`(필터 `ppzxc.provisioning.host_agents_tcpcheck_targets`), `files/openobserve-health-check.sh`, `templates/openobserve-health.{env,service,timer}.j2`.
+  렌더링 결과는 infra-automation(68f1421cae06) 골든과 같다(`tests/golden/o2_health/`, 생성기 `scripts/golden/render_o2_health.py`).
 
 ## 태스크
 
@@ -170,3 +184,14 @@ python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 
 | `MON-214` | `Apply pending reload and restart before enabling` | `ansible.builtin.meta` | legacy_el6, legacy_el7 | 유닛/init 스크립트 변경 시에만 daemon-reload·재시작 (`flush_handlers`) |
 | `MON-215` | `Ensure otelcol-contrib is enabled and started (raw, sentinel)` | `ansible.builtin.raw` | legacy_el7 | `raw_service_cmd`: `is-enabled`/`is-active` 확인 후에만 enable/start (systemd 219에는 `enable --now`가 없음) |
 | `MON-216` | `Verify otelcol-contrib stayed alive after restart (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `Restart otelcol-contrib (raw)` 핸들러와 같은 topic을 listen하는 핸들러(`include_tasks`)가 재시작 뒤 `otelcol_alive_grace_seconds`(기본 5초) 대기 후 CentOS 6 `service status`, CentOS 7 `systemctl is-active`를 확인. 죽었으면 `start`를 1회 재시도·재확인하고, 그래도 죽어 있으면 로그 꼬리(`tail -n 20`/`journalctl -n 20`)와 함께 그 호스트만 실패(나머지 호스트는 계속). 변경이 없으면 핸들러가 돌지 않아 실행되지 않음(`changed=0` 유지), `changed_when: false`. 재시작 핸들러는 종료코드를 삼키고(`failed_when: false`) 실패 판정은 이 핸들러가 전담. EL7은 `activating`(auto-restart) 동안 대기 후 재확인. 기본값 근거는 `roles/monitoring/defaults/main.yml`. modern 경로는 대상 아님 |
+| `MON-219` | `Assert the checker host uses the modern path so the health timer is not silently skipped` | `ansible.builtin.assert` | 순수 검사. 검사 호스트가 legacy이면 중단 |
+| `MON-220` | `Assert the alert webhook URL is available for the health timer` | `ansible.builtin.assert` | 순수 검사. `alert/notify`의 `url` 형식과 `auth_header` 문자 집합. 배포 전에 중단. 문서 읽기는 `no_log` |
+| `MON-221` | `Ensure OpenObserve health config and state directories exist` | `ansible.builtin.file` | `0700`, 검사 호스트만 |
+| `MON-222` | `Deploy the OpenObserve health check script` | `ansible.builtin.copy` | `0755` |
+| `MON-223` | `Deploy the OpenObserve health env file (0600, no_log, no diff)` | `ansible.builtin.template` | `0600`, `no_log`, `diff: false`. 토큰은 문서에 있을 때만 |
+| `MON-224` | `Deploy the OpenObserve health service and timer units` | `ansible.builtin.template` | `0644` |
+| `MON-225` | `Reload systemd units when the OpenObserve health units changed` | `ansible.builtin.systemd` | 유닛이 바뀔 때만 |
+| `MON-226` | `Ensure the OpenObserve health timer is enabled and running` | `ansible.builtin.systemd` | 이미 켜져 있으면 `ok` |
+| `MON-227` | `Read the Endpoint document of every server from OpenBao (inventory/assets/<ns>/endpoints)` | `ansible.builtin.set_fact` | 읽기 전용. `check_mode: false`, 검사 호스트만 |
+| `MON-228` | `Assert OpenBao answered every server Endpoint lookup` | `ansible.builtin.assert` | 순수 검사. 조회 실패(403 등)는 문서 경로·상태 코드와 함께 중단, 문서 없음은 통과 |
+| `MON-229` | `Build the server reachability targets (address:port) from the ssh Endpoints` | `ansible.builtin.set_fact` | 순수 함수. 로스터 순서, 문서 없는 호스트는 경고와 함께 제외 |

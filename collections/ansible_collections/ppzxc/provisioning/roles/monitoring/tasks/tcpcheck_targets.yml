@@ -33,5 +33,7 @@
 
 - name: "[MON-229] Build the server reachability targets (address:port) from the ssh Endpoints"
   ansible.builtin.set_fact:
-    otel_tcpcheck_targets: "{{ otel_tcpcheck_roster | ppzxc.provisioning.host_agents_tcpcheck_targets(dict(otel_tcpcheck_roster | zip(_tcpcheck_docs)), skip_unregistered=true) }}"
+    otel_tcpcheck_targets: >-
+      {{ otel_tcpcheck_roster | ppzxc.provisioning.host_agents_tcpcheck_targets(
+           dict(otel_tcpcheck_roster | zip(_tcpcheck_docs)), skip_unregistered=true) }}
   when: otel_tcpcheck_enabled | bool

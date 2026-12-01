@@ -8,6 +8,7 @@
    a live one does not, and without a change nothing restarts.
 """
 
+import contextlib
 import os
 import pty
 import shutil
@@ -43,11 +44,15 @@ class Init:
         env = jinja2.Environment(undefined=jinja2.StrictUndefined)
         env.filters["bool"] = bool
         text = env.from_string((ROLE / "templates" / "otelcol-contrib.init.j2").read_text()).render(
-            otelcol_run_as_root=True, host_agents_bin_dir=str(tmp_path),
+            otelcol_run_as_root=True,
+            host_agents_bin_dir=str(tmp_path),
             otelcol_config_path=str(tmp_path / "config.yaml"),
             otelcol_secrets_path=str(tmp_path / "no-secrets.env"),
-            otelcol_sysv_log_path=str(self.log), otelcol_sysv_pid_path=str(self.pidfile),
-            otelcol_sysv_start_grace=1, otelcol_sysv_stop_timeout=2)
+            otelcol_sysv_log_path=str(self.log),
+            otelcol_sysv_pid_path=str(self.pidfile),
+            otelcol_sysv_start_grace=1,
+            otelcol_sysv_stop_timeout=2,
+        )
         self.script = tmp_path / "init.sh"
         self.script.write_text(text)
 
@@ -56,8 +61,9 @@ class Init:
         self.bin.chmod(0o755)
 
     def run(self, action):
-        return subprocess.run(["bash", str(self.script), action], capture_output=True, text=True,
-                              stdin=subprocess.DEVNULL, timeout=60)
+        return subprocess.run(
+            ["bash", str(self.script), action], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60
+        )
 
     def pid(self):
         return int(self.pidfile.read_text())
@@ -68,10 +74,8 @@ def init(tmp_path):
     i = Init(tmp_path)
     yield i
     if i.pidfile.exists():
-        try:
+        with contextlib.suppress(ProcessLookupError, ValueError):
             os.kill(i.pid(), signal.SIGKILL)
-        except (ProcessLookupError, ValueError):
-            pass
 
 
 @pytest.mark.spec("MON-119")
@@ -109,7 +113,7 @@ def _restart_from_a_pty_session(init):
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp("bash", ["bash", "-c", f"bash {init.script} restart >/dev/null 2>&1; exit 0"])
-    try:                                    # drain the pty until the session leader is gone
+    try:  # drain the pty until the session leader is gone
         while True:
             try:
                 if not os.read(fd, 1024):
@@ -134,6 +138,7 @@ def test_collector_survives_the_pty_session_that_restarted_it_ending(init):
 
 # --- handler -----------------------------------------------------------------------------------
 
+
 def _fake_commands(tmp_path, mode, restart_rc=0, activating=False):
     """mode: up (restart brings it up), recover (only a later start does), dead (never comes up).
 
@@ -147,12 +152,14 @@ def _fake_commands(tmp_path, mode, restart_rc=0, activating=False):
     seen = tmp_path / "activating-seen"
     on_restart = f"touch {alive}" if mode == "up" else "true"
     on_start = f"touch {alive}" if mode in ("up", "recover") else "true"
-    gate = (f'if [ ! -e {seen} ]; then touch {seen}; echo activating; exit 3; fi; ' if activating else "")
+    gate = f"if [ ! -e {seen} ]; then touch {seen}; echo activating; exit 3; fi; " if activating else ""
     for cmd in ("service", "systemctl"):
         p = bindir / cmd
-        p.write_text(f'#!/bin/bash\necho "{cmd} $*" >> {calls}\n'
-                     f'case "$*" in *restart*) {on_restart}; exit {restart_rc};; *start*) {on_start}; exit 0;;\n'
-                     f'*status*|*is-active*) {gate}[ -e {alive} ]; exit $?;; esac\nexit 0\n')
+        p.write_text(
+            f'#!/bin/bash\necho "{cmd} $*" >> {calls}\n'
+            f'case "$*" in *restart*) {on_restart}; exit {restart_rc};; *start*) {on_start}; exit 0;;\n'
+            f"*status*|*is-active*) {gate}[ -e {alive} ]; exit $?;; esac\nexit 0\n"
+        )
         p.chmod(0o755)
     (bindir / "journalctl").write_text("#!/bin/bash\necho JOURNAL-TAIL\n")
     (bindir / "journalctl").chmod(0o755)
@@ -163,22 +170,50 @@ def _run_handler(tmp_path, os_path, mode, change=True, **fake):
     bindir, calls = _fake_commands(tmp_path, mode, **fake)
     log = tmp_path / "otelcol.log"
     log.write_text("old line\nCOLLECTOR-LOG-TAIL boom\n")
-    roles = tmp_path / "roles"            # role copy: tasks_from must live inside the role
+    roles = tmp_path / "roles"  # role copy: tasks_from must live inside the role
     shutil.copytree(ROLE, roles / "monitoring")
     tasks = roles / "monitoring" / "tasks" / "trigger.yml"
-    tasks.write_text(yaml.safe_dump([{
-        "name": "trigger", "ansible.builtin.command": "true",
-        "changed_when": change, "notify": "Restart otelcol-contrib (raw)"}]))
+    tasks.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "name": "trigger",
+                    "ansible.builtin.command": "true",
+                    "changed_when": change,
+                    "notify": "Restart otelcol-contrib (raw)",
+                }
+            ]
+        )
+    )
     pb = tmp_path / "pb.yml"
-    pb.write_text(yaml.safe_dump([{
-        "hosts": "localhost", "connection": "local", "gather_facts": False, "become": False,
-        "vars": {"host_agents_os_path": os_path, "otelcol_sysv_log_path": str(log),
-                 "otelcol_alive_grace_seconds": 0},
-        "tasks": [{"ansible.builtin.include_role": {"name": "monitoring", "tasks_from": "trigger"}}],
-    }]))
+    pb.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "hosts": "localhost",
+                    "connection": "local",
+                    "gather_facts": False,
+                    "become": False,
+                    "vars": {
+                        "host_agents_os_path": os_path,
+                        "otelcol_sysv_log_path": str(log),
+                        "otelcol_alive_grace_seconds": 0,
+                    },
+                    "tasks": [{"ansible.builtin.include_role": {"name": "monitoring", "tasks_from": "trigger"}}],
+                }
+            ]
+        )
+    )
     env = dict(os.environ, PATH=f"{bindir}:{os.environ['PATH']}", ANSIBLE_ROLES_PATH=str(roles))
-    r = subprocess.run(["ansible-playbook", "-i", "localhost,", str(pb)], capture_output=True, text=True,
-                       stdin=subprocess.DEVNULL, cwd=ROOT, env=env, timeout=180)
+    r = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(pb)],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=ROOT,
+        env=env,
+        timeout=180,
+    )
     return r, (calls.read_text() if calls.exists() else "")
 
 
@@ -188,7 +223,16 @@ def test_handler_retries_start_once_then_fails_the_host_with_log_tail_when_still
     r, calls = _run_handler(tmp_path, os_path, mode="dead")
     assert r.returncode != 0, r.stdout
     assert calls.count("restart") == 1
-    assert len([c for c in calls.splitlines() if c.endswith(" start otelcol-contrib") or c.endswith("otelcol-contrib start")]) == 1
+    assert (
+        len(
+            [
+                c
+                for c in calls.splitlines()
+                if c.endswith(" start otelcol-contrib") or c.endswith("otelcol-contrib start")
+            ]
+        )
+        == 1
+    )
     assert tail in r.stdout + r.stderr
     assert "failed=1" in r.stdout
 
@@ -220,7 +264,9 @@ def test_without_a_change_nothing_restarts_or_is_probed(tmp_path, os_path):
 
 
 def _starts(calls):
-    return [c for c in calls.splitlines() if c.split()[1:] in (["start", "otelcol-contrib"], ["otelcol-contrib", "start"])]
+    return [
+        c for c in calls.splitlines() if c.split()[1:] in (["start", "otelcol-contrib"], ["otelcol-contrib", "start"])
+    ]
 
 
 @pytest.mark.parametrize("os_path", ["legacy_el6", "legacy_el7"])
@@ -253,9 +299,20 @@ def test_el7_auto_restart_in_progress_is_waited_for_instead_of_read_as_dead(tmp_
 @pytest.mark.spec("MON-119")
 def test_tunables_are_declared_in_role_defaults_and_documented():
     defaults = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
-    for name in ("otelcol_sysv_pid_path", "otelcol_sysv_start_grace", "otelcol_sysv_stop_timeout",
-                 "otelcol_alive_grace_seconds"):
+    for name in (
+        "otelcol_sysv_pid_path",
+        "otelcol_sysv_start_grace",
+        "otelcol_sysv_stop_timeout",
+        "otelcol_alive_grace_seconds",
+    ):
         assert name in defaults, name
     doc = (ROOT / "docs" / "spec" / "monitoring.md").read_text()
-    assert all(n in doc for n in ("otelcol_sysv_pid_path", "otelcol_sysv_start_grace", "otelcol_sysv_stop_timeout",
-                                  "otelcol_alive_grace_seconds"))
+    assert all(
+        n in doc
+        for n in (
+            "otelcol_sysv_pid_path",
+            "otelcol_sysv_start_grace",
+            "otelcol_sysv_stop_timeout",
+            "otelcol_alive_grace_seconds",
+        )
+    )

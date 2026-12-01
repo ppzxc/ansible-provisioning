@@ -8,7 +8,6 @@
 
 import getpass
 import grp
-import json
 import os
 import subprocess
 import threading
@@ -38,8 +37,9 @@ class Server:
             def _handle(self):
                 length = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(length).decode() if length else ""
-                outer.requests.append({"method": self.command, "path": self.path, "body": body,
-                                       "headers": dict(self.headers)})
+                outer.requests.append(
+                    {"method": self.command, "path": self.path, "body": body, "headers": dict(self.headers)}
+                )
                 self.send_response(outer.status)
                 self.send_header("Content-Length", "2")
                 self.end_headers()
@@ -68,7 +68,8 @@ def world(tmp_path):
         f"O2_HEALTH_URL='{o2.url}/healthz'\n"
         f"O2_WEBHOOK_URL='{hook.url}{WEBHOOK_URL_PATH}'\n"
         "O2_WEBHOOK_AUTH_HEADER='X-NANOIT-ACCESS'\nO2_WEBHOOK_TOKEN='tok-123'\n"
-        f"O2_HEALTH_STATE_DIR='{state}'\nO2_HEALTH_RENOTIFY_MINUTES='60'\n")
+        f"O2_HEALTH_STATE_DIR='{state}'\nO2_HEALTH_RENOTIFY_MINUTES='60'\n"
+    )
     yield type("World", (), {"o2": o2, "hook": hook, "state": state, "env_file": env_file})
     o2.close()
     hook.close()
@@ -76,8 +77,9 @@ def world(tmp_path):
 
 def run_check(world, **extra_env):
     env = {**os.environ, "O2_HEALTH_ENV_FILE": str(world.env_file), **extra_env}
-    return subprocess.run(["bash", str(SCRIPT)], capture_output=True, text=True, env=env,
-                          stdin=subprocess.DEVNULL, timeout=60)
+    return subprocess.run(
+        ["bash", str(SCRIPT)], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL, timeout=60
+    )
 
 
 def posts(world):
@@ -217,29 +219,54 @@ def test_missing_config_fails_the_unit_and_names_the_missing_setting(world, miss
 
 # --- 배포 태스크 -------------------------------------------------------------------------------
 
+
 def _deploy(tmp_path, is_checker, os_path="modern", expect_ok=True, notify=None):
     t = tmp_path
     vars_ = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
     vars_.update(yaml.safe_load((ROLE / "vars" / "main.yml").read_text()))
-    vars_.update({
-        "role_path": str(ROLE), "host_agents_os_path": os_path, "ansible_service_mgr": "sysv",
-        "host_agents_o2_health_checker": "localhost" if is_checker else "host-chk",
-        "o2_endpoint": "https://o2.example:5080", "o2_ca_file": "",
-        "openbao_fixture": {"secrets/services/alert/notify": notify or {"url": "https://hook.example/SECRET"}},
-        "o2_health_script_path": str(t / "sbin" / "check.sh"), "o2_health_config_dir": str(t / "etc"),
-        "o2_health_state_dir": str(t / "var"), "otelcol_systemd_unit_dir": str(t / "units"),
-        "host_agents_owner": getpass.getuser(), "host_agents_group": grp.getgrgid(os.getgid()).gr_name,
-    })
+    vars_.update(
+        {
+            "role_path": str(ROLE),
+            "host_agents_os_path": os_path,
+            "ansible_service_mgr": "sysv",
+            "host_agents_o2_health_checker": "localhost" if is_checker else "host-chk",
+            "o2_endpoint": "https://o2.example:5080",
+            "o2_ca_file": "",
+            "openbao_fixture": {"secrets/services/alert/notify": notify or {"url": "https://hook.example/SECRET"}},
+            "o2_health_script_path": str(t / "sbin" / "check.sh"),
+            "o2_health_config_dir": str(t / "etc"),
+            "o2_health_state_dir": str(t / "var"),
+            "otelcol_systemd_unit_dir": str(t / "units"),
+            "host_agents_owner": getpass.getuser(),
+            "host_agents_group": grp.getgrgid(os.getgid()).gr_name,
+        }
+    )
     (t / "sbin").mkdir()
     (t / "units").mkdir()
     (t / "vars.yml").write_text(yaml.safe_dump(vars_))
     pb = t / "deploy.yml"
-    pb.write_text(yaml.safe_dump([{
-        "hosts": "localhost", "connection": "local", "gather_facts": False, "become": False,
-        "vars_files": [str(t / "vars.yml")],
-        "tasks": [{"ansible.builtin.import_tasks": str(TASKS)}]}]))
-    res = subprocess.run(["ansible-playbook", "-i", "localhost,", str(pb)], capture_output=True, text=True,
-                         stdin=subprocess.DEVNULL, cwd=ROOT, timeout=120)
+    pb.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "hosts": "localhost",
+                    "connection": "local",
+                    "gather_facts": False,
+                    "become": False,
+                    "vars_files": [str(t / "vars.yml")],
+                    "tasks": [{"ansible.builtin.import_tasks": str(TASKS)}],
+                }
+            ]
+        )
+    )
+    res = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(pb)],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=ROOT,
+        timeout=120,
+    )
     if expect_ok:
         assert res.returncode == 0, res.stdout + res.stderr
     return res
@@ -249,6 +276,7 @@ def mode(p):
     return oct(p.stat().st_mode & 0o7777)
 
 
+@pytest.mark.spec("MON-224")
 @pytest.mark.spec("MON-223")
 def test_checker_host_gets_script_secret_env_and_five_minute_timer(tmp_path):
     res = _deploy(tmp_path, True)
@@ -274,7 +302,11 @@ def test_env_file_carries_token_and_header_name_only_when_the_notify_document_ha
     assert "O2_WEBHOOK_AUTH_HEADER=X-NANOIT-ACCESS" in env and mode(tmp_path / "with" / "etc" / "env") == "0o600"
     assert secret not in res.stdout + res.stderr
     (tmp_path / "named").mkdir()
-    _deploy(tmp_path / "named", True, notify={"url": "https://hook.example/SECRET", "token": secret, "auth_header": "X-Alert-Auth"})
+    _deploy(
+        tmp_path / "named",
+        True,
+        notify={"url": "https://hook.example/SECRET", "token": secret, "auth_header": "X-Alert-Auth"},
+    )
     assert "O2_WEBHOOK_AUTH_HEADER=X-Alert-Auth" in (tmp_path / "named" / "etc" / "env").read_text()
     (tmp_path / "without").mkdir()
     _deploy(tmp_path / "without", True)
@@ -283,7 +315,12 @@ def test_env_file_carries_token_and_header_name_only_when_the_notify_document_ha
 
 @pytest.mark.spec("MON-220")
 def test_a_malformed_auth_header_name_fails_the_deploy_before_any_change(tmp_path):
-    res = _deploy(tmp_path, True, expect_ok=False, notify={"url": "https://hook.example/SECRET", "token": "t", "auth_header": 'X"\nurl = "http://evil'})
+    res = _deploy(
+        tmp_path,
+        True,
+        expect_ok=False,
+        notify={"url": "https://hook.example/SECRET", "token": "t", "auth_header": 'X"\nurl = "http://evil'},
+    )
     assert res.returncode != 0 and not (tmp_path / "etc" / "env").exists()
     assert "http://evil" not in res.stdout + res.stderr
 
@@ -318,13 +355,61 @@ def test_deploy_fails_before_any_change_when_the_alert_notify_document_is_missin
     t = tmp_path
     vars_ = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
     vars_.update(yaml.safe_load((ROLE / "vars" / "main.yml").read_text()))
-    vars_.update({"role_path": str(ROLE), "host_agents_os_path": "modern", "ansible_service_mgr": "sysv",
-                  "host_agents_o2_health_checker": "localhost", "o2_endpoint": "https://o2.example:5080",
-                  "o2_ca_file": "", "openbao_fixture": {"inventory/services/openobserve": {"url": "https://o2.example:5080"}}})
+    vars_.update(
+        {
+            "role_path": str(ROLE),
+            "host_agents_os_path": "modern",
+            "ansible_service_mgr": "sysv",
+            "host_agents_o2_health_checker": "localhost",
+            "o2_endpoint": "https://o2.example:5080",
+            "o2_ca_file": "",
+            "openbao_fixture": {"inventory/services/openobserve": {"url": "https://o2.example:5080"}},
+        }
+    )
     (t / "vars.yml").write_text(yaml.safe_dump(vars_))
     pb = t / "deploy.yml"
-    pb.write_text(yaml.safe_dump([{"hosts": "localhost", "connection": "local", "gather_facts": False,
-        "vars_files": [str(t / "vars.yml")], "tasks": [{"ansible.builtin.import_tasks": str(TASKS)}]}]))
-    res = subprocess.run(["ansible-playbook", "-i", "localhost,", str(pb)], capture_output=True, text=True,
-                         stdin=subprocess.DEVNULL, cwd=ROOT, timeout=120)
+    pb.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "hosts": "localhost",
+                    "connection": "local",
+                    "gather_facts": False,
+                    "vars_files": [str(t / "vars.yml")],
+                    "tasks": [{"ansible.builtin.import_tasks": str(TASKS)}],
+                }
+            ]
+        )
+    )
+    res = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(pb)],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=ROOT,
+        timeout=120,
+    )
     assert res.returncode != 0 and "secrets/services/alert/notify" in res.stdout + res.stderr
+
+
+def _task(prefix):
+    def flat(items):
+        for t in items:
+            yield t
+            yield from flat(t.get("block", []))
+
+    return next(t for t in flat(yaml.safe_load(TASKS.read_text())) if t.get("name", "").startswith(prefix))
+
+
+@pytest.mark.spec("MON-225")
+def test_systemd_is_reloaded_only_on_systemd_hosts_and_only_when_a_unit_changed():
+    when = _task("[MON-225]")["when"]
+    assert 'ansible_service_mgr == "systemd"' in when and "_o2_health_units is changed" in when
+
+
+@pytest.mark.spec("MON-226")
+def test_the_timer_is_started_and_enabled_on_systemd_hosts_without_probing_in_check_mode_after_a_change():
+    task = _task("[MON-226]")
+    assert task["ansible.builtin.systemd"] == {"name": "openobserve-health.timer", "state": "started", "enabled": True}
+    assert 'ansible_service_mgr == "systemd"' in task["when"]
+    assert "not ansible_check_mode or not (_o2_health_units is changed)" in task["when"]
