@@ -21,3 +21,4 @@ Host Agents의 설정은 모두 OpenBao에서 읽는데 대상(어느 호스트�
 - 편입·제외는 Asset 문서 하나를 고치는 일이다. 인벤토리는 전환 기간의 폴백이다.
 - KV v2는 문서 전체를 바꿔 쓰므로 `host_agents`를 시딩할 때는 읽고 더해 쓴다.
 - 해석기(`ppzxc.provisioning.host_agents_roster`)는 플레이북과 독립이라 다른 용도(백업 점검 등)가 같은 대상 규칙을 쓸 수 있다.
+- 대상 해석은 `host_agents_v2` AppRole이 `inventory/metadata/assets/`를 list할 수 있어야 한다. 이 권한이 없으면 목록 읽기가 403으로 실패한다. 정책과 역할 연결은 `config/openbao/`에 복구용으로 기록한다. 자동으로 반영되지 않으므로 바꿀 때는 파일과 OpenBao를 같이 고친다.
