@@ -37,7 +37,9 @@ def _make_release(tmp_path, version, fmt="tar"):
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _deliver(tmp_path, version, sha=None, check=False, fmt="tar", extra_vars=None, handler="Restart fake"):
+def _deliver(
+    tmp_path, version, sha=None, check=False, fmt="tar", extra_vars=None, handler="Restart fake", bare_switch=False
+):
     release, real = _make_release(tmp_path, version, fmt)
     call_vars = {
         "_deliver_agent": "fake-agent",
@@ -48,6 +50,7 @@ def _deliver(tmp_path, version, sha=None, check=False, fmt="tar", extra_vars=Non
         "_deliver_handler": handler,
         **({"_deliver_format": fmt} if fmt != "tar" else {}),
     }
+    bare_vars = {k: call_vars[k] for k in ("_deliver_binary", "_deliver_handler")}
     play_vars = {
         "host_agents_os_arch": "amd64",
         "host_agents_cache_dir": str(tmp_path / "cache"),
@@ -67,8 +70,9 @@ def _deliver(tmp_path, version, sha=None, check=False, fmt="tar", extra_vars=Non
                     "gather_facts": False,
                     "become": False,
                     "tasks": [
-                        {"ansible.builtin.include_role": {"name": ROLE, "tasks_from": f}, "vars": call_vars}
-                        for f in ("deliver", "switch")
+                        {"ansible.builtin.include_role": {"name": ROLE, "tasks_from": f}, "vars": v}
+                        # monitoring은 switch에 바이너리·핸들러만 넘긴다(나머지는 deliver가 남긴 fact).
+                        for f, v in (("deliver", call_vars), ("switch", bare_vars if bare_switch else call_vars))
                     ],
                     "handlers": [{"name": "Restart fake", "ansible.builtin.debug": {"msg": "HANDLER-RAN"}}],
                 }
@@ -149,6 +153,14 @@ def test_delivery_preserves_preexisting_regular_file_binary(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert legacy.is_symlink()
     assert (tmp_path / "opt" / "fake-agent" / "legacy-fake-agent").read_text() == "old-0.108.0"
+
+
+@pytest.mark.spec("MON-050")
+@pytest.mark.parametrize("check", [False, True])
+def test_switch_after_deliver_works_when_the_caller_passes_only_binary_and_handler(tmp_path, check):
+    """monitoring 호출 방식. 건너뛴 재계산 태스크가 deliver의 _deliver_current를 덮어쓰면 MON-050이 stat 없음으로 죽는다."""
+    r = _deliver(tmp_path, "1.0.0", check=check, bare_switch=True)
+    assert r.returncode == 0, r.stdout + r.stderr
 
 
 @pytest.mark.spec("MON-045")

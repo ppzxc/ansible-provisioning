@@ -13,10 +13,10 @@
 # 이후는 OS 경로별 적용: modern은 모듈, CentOS 6/7(host_agents_is_legacy)은 공용 raw 헬퍼(PIN-020~). 태그는 import 줄에서 파일의 모든 태스크가 물려받는다.
 - name: Apply the pin with modules
   ansible.builtin.import_tasks: modern.yml
-  when: not (host_agents_is_legacy | bool)
+  when: not (host_agents_is_legacy | default(false) | bool)
   tags: [agents_install, agents_config, backup]
 
 - name: Apply the pin with raw helpers
   ansible.builtin.import_tasks: raw.yml
-  when: host_agents_is_legacy | bool
+  when: host_agents_is_legacy | default(false) | bool
   tags: [agents_install, agents_config, backup]
