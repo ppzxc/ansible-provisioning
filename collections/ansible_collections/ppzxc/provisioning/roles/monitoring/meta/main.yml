@@ -9,4 +9,6 @@ galaxy_info:
       versions: [all]
     - name: Ubuntu
       versions: [all]
-dependencies: []
+# 배포 바이너리 공용 상수(버전 표·체크섬)와 fetch/deliver/switch 태스크를 backup과 함께 쓴다.
+dependencies:
+  - role: ppzxc.provisioning.agent_binary

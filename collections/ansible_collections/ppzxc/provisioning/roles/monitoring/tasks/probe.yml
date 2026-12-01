@@ -1,0 +1,109 @@
+---
+# ==============================================================================
+# Host Agents 사전 단계: 프로비저닝 확인 → 원격 OS 프로브 → 경로 분기 (ADR-0006 §2.1, §2.9)
+# ==============================================================================
+# 프로브는 raw 명령만 사용하므로 fact 수집 여부와 무관하게 동일하게 동작한다.
+# 모든 태스크는 main.yml에서 tags: [always]로 import되어 --tags agents_config 실행에서도 수행된다.
+# 예외(ADR-0006 §2.1 개정): 비밀번호로만 접속되는 레거시 호스트는 선택된 ssh Endpoint에 identity가 없을 때만 통과한다
+# (resolve_connection이 _connection.password_auth_exception으로 계산한다. 호스트별 증적은 Asset 문서의 Endpoint).
+- name: "[MON-020] Assert host was provisioned by site.yml (or opted in to password-auth install)"
+  vars:
+    _pw_exception: "{{ (_connection | default({}, true)).password_auth_exception | default(false, true) | bool }}"
+  ansible.builtin.assert:
+    that:
+      - (_is_already_provisioned | default(false) | bool) or (_pw_exception | bool)
+    fail_msg: >-
+      {{ inventory_hostname }}: 접속 계정으로 SSH 접속할 수 없는 호스트입니다(미프로비저닝으로 판정).
+      Host Agents는 OpenBao 접속 계정의 SSH 키로 접속되는 호스트에만 설치합니다 — site.yml을 먼저 실행하거나,
+      Asset 문서 access.admin_credentials의 Credential(SSH 키 및 sudo 권한)을 확인하세요.
+      비밀번호로만 접속되는 레거시 호스트는 ssh Endpoint에 identity: automation이 없는 것으로 등록돼 있어야 합니다.
+    quiet: true
+  # 로컬 인벤토리 모드(host_agents_openbao 없음)는 접속 해석 플레이가 돌지 않아 판정 근거가 없다: 인벤토리 접속을 그대로 믿는다.
+  when: host_agents_openbao is defined
+
+- name: "[MON-029] Warn that this host is installed through the password-auth exception (ISMS evidence)"
+  vars:
+    _pw_exception: "{{ (_connection | default({}, true)).password_auth_exception | default(false, true) | bool }}"
+  ansible.builtin.debug:
+    msg: >-
+      [WARN] PASSWORD-AUTH-EXCEPTION {{ inventory_hostname }}: 하드닝되지 않은 호스트에 비밀번호 접속으로 Host Agents를 설치합니다
+      (ssh Endpoint에 identity 없음). site.yml로 하드닝한 뒤에는 Endpoint에 identity: automation을 등록하세요.
+  when:
+    - _pw_exception | bool
+    - not (_is_already_provisioned | default(false) | bool)
+
+- name: "[MON-021] Probe OS release and architecture from target host (raw, read-only)"
+  ansible.builtin.raw: "{{ '' | ppzxc.provisioning.host_agents_os_probe_cmd }}"
+  register: host_agents_os_probe
+  changed_when: false
+  failed_when: host_agents_os_probe.rc | default(0) != 0
+  check_mode: false
+  become: false
+
+- name: "[MON-022] Classify OS path and set host_agents_os facts from probe"
+  vars:
+    _probe: "{{ host_agents_os_probe.stdout | default('') | ppzxc.provisioning.host_agents_parse_os_probe }}"
+  ansible.builtin.set_fact:
+    host_agents_os_path: "{{ _probe.path }}"
+    host_agents_os_family: "{{ _probe.family }}"
+    host_agents_os_distribution: "{{ _probe.distribution }}"
+    host_agents_os_id: "{{ _probe.os_id }}"
+    host_agents_machine_id: "{{ _probe.machine_id }}"
+    host_agents_os_version: "{{ _probe.version }}"
+    host_agents_os_major_version: "{{ _probe.major_version }}"
+    host_agents_os_arch: "{{ _probe.arch }}"
+    host_agents_os_type: "{{ _probe.type }}"
+    host_agents_os_description: "{{ _probe.description }}"
+    # Envelope Parsing(ADR-0008): RFC3164 시각은 호스트의 실제 타임존으로 해석한다. 읽지 못하면 timezone 변수로 대체한다(MON-025).
+    host_agents_timezone: "{{ _probe.timezone | default('', true) or (timezone | default('Asia/Seoul', true)) }}"
+    host_agents_timezone_probed: "{{ (_probe.timezone | default('', true)) | length > 0 }}"
+
+# conntrack(Spec #253): 커널 conntrack 파일이 있는 호스트에서만 conntrack 메트릭을 켠다. modern·raw 경로가 같은 프로브를 쓴다.
+# 프로브 출력만 읽는 순수 fact 설정이라 MON-022와 같이 check 모드에서도 실행된다.
+- name: "[MON-039] Set host_agents_conntrack fact from probe"
+  vars:
+    _probe: "{{ host_agents_os_probe.stdout | default('') | ppzxc.provisioning.host_agents_parse_os_probe }}"
+  ansible.builtin.set_fact:
+    host_agents_conntrack: "{{ _probe.conntrack | bool }}"
+
+- name: "[MON-025] Warn when the host timezone could not be read (falling back to the timezone variable)"
+  ansible.builtin.debug:
+    msg: >-
+      {{ ('[WARN] ' ~ inventory_hostname ~ ': 호스트 타임존을 읽지 못해 ' ~ host_agents_timezone
+          ~ '(timezone 변수)로 로그 시각을 해석합니다 — /etc/localtime 링크 또는 /etc/sysconfig/clock을 확인하세요.') | ppzxc.provisioning.host_agents_warn }}
+  when: not (host_agents_timezone_probed | bool)
+
+# 현대 경로에서만 python3를 요구하고 fact를 수집한다. legacy 경로는 AnsiballZ를 쓸 수 없으므로
+# 이 시점 이후 모듈 태스크를 호출하지 않는다.
+# 읽기 전용 확인은 check 모드에서도 실행되어, 설치가 스킵되는 dry-run에서 python3 부재를
+# setup의 모호한 오류가 아니라 명확한 메시지로 실패시킨다.
+- name: "[MON-023] Check /usr/bin/python3 exists on modern path (raw, read-only)"
+  ansible.builtin.raw: test -x /usr/bin/python3 && echo PYTHON3_PRESENT || echo PYTHON3_ABSENT
+  register: host_agents_python3
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: host_agents_os_path == 'modern'
+
+- name: "[MON-026] Install python3 on modern path when absent"
+  ansible.builtin.raw: >-
+    if command -v dnf >/dev/null 2>&1; then dnf install -y python3;
+    elif command -v apt-get >/dev/null 2>&1; then apt-get install -y python3; fi;
+    test -x /usr/bin/python3
+  register: host_agents_python3_install
+  changed_when: true
+  when:
+    - host_agents_os_path == 'modern'
+    - "'PYTHON3_ABSENT' in host_agents_python3.stdout"
+    - not ansible_check_mode
+
+- name: "[MON-027] Assert python3 is available on modern path"
+  ansible.builtin.assert:
+    that: "'PYTHON3_PRESENT' in host_agents_python3.stdout or host_agents_python3_install is succeeded"
+    fail_msg: "{{ inventory_hostname }}: /usr/bin/python3가 없습니다(check 모드에서는 설치하지 않음). 먼저 --check 없이 실행하세요."
+    quiet: true
+  when: host_agents_os_path == 'modern'
+
+- name: "[MON-024] Gather facts on modern path"
+  ansible.builtin.setup:
+  when: host_agents_os_path == 'modern'

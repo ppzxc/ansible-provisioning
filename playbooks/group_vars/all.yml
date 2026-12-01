@@ -1,0 +1,4 @@
+---
+# 모든 Host Agents 플레이 공통 변수.
+# 리소스 속성 deployment.environment.name 값(production|staging|development|test). 롤 기본값 host_agents_environment가 읽는다.
+deployment_environment: production

@@ -1,2 +1,15 @@
 ---
-# 서비스 재시작·리로드 핸들러.
+# 서비스 재시작·리로드 핸들러. 재시작은 실행 끝에 한 번만 일어난다(notify가 여러 번이어도).
+# 공용 배포 태스크(agent_binary/switch)도 _deliver_handler 이름으로 이 핸들러를 notify한다.
+- name: Restart rsyslog
+  ansible.builtin.service:
+    name: rsyslog
+    state: restarted
+
+- name: Restart otelcol-contrib
+  ansible.builtin.service:
+    name: otelcol-contrib
+    state: restarted
+    enabled: true
+  failed_when: false
+# CentOS 6/7 raw 경로 핸들러(Restart otelcol-contrib (raw) 등)는 후속 티켓(#8)이 더한다.

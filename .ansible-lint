@@ -4,6 +4,7 @@ exclude_paths:
   - .venv/
   - .logs/
   - output/
+  - tests/golden/
   - collections/ansible_collections/community/
   - collections/ansible_collections/ansible/
 offline: true

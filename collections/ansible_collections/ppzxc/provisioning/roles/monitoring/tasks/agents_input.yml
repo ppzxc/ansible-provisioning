@@ -57,6 +57,29 @@
     fail_msg: "{{ inventory_hostname }}: Host Agents 입력 검증 실패 — {{ host_agents_inputs.errors | join('; ') }}"
     quiet: true
 
+# 환경은 모든 호스트가 같은 값이라 롤 기본값(host_agents_environment)이다. OpenBao에서 읽지 않는다. 프로브(MON-022)가 먼저 돈다.
+- name: "[MON-036] Build and validate the resource attributes of this host"
+  vars:
+    _env: "{{ host_agents_environment }}"
+  ansible.builtin.set_fact:
+    host_agents_resource_attrs: >-
+      {{ inventory_hostname | ppzxc.provisioning.host_agents_resource_attributes(_env, {
+           'machine_id': host_agents_machine_id | default(''), 'arch': host_agents_os_arch | default(''),
+           'type': host_agents_os_type | default(''), 'os_id': host_agents_os_id | default(''),
+           'version': host_agents_os_version | default(''), 'description': host_agents_os_description | default('')},
+           ip | default('')) }}
+
+- name: "[MON-037] Assert the resource attributes are valid before any change"
+  ansible.builtin.assert:
+    that: host_agents_resource_attrs.errors | length == 0
+    fail_msg: "{{ inventory_hostname }}: 리소스 속성 검증 실패 — {{ host_agents_resource_attrs.errors | join('; ') }}"
+    quiet: true
+
+- name: "[MON-038] Warn about resource attributes left out for this host"
+  ansible.builtin.debug:
+    msg: "{{ ('[WARN] ' ~ inventory_hostname ~ ': 리소스 속성 생략 — ' ~ (host_agents_resource_attrs.omitted | join(', '))) | ppzxc.provisioning.host_agents_warn }}"
+  when: host_agents_resource_attrs.omitted | length > 0
+
 - name: "[MON-035] Set agents secrets as host facts"
   ansible.builtin.set_fact:
     host_agents_secrets: "{{ _host_agents_secret_doc | ppzxc.provisioning.host_agents_secrets }}"
