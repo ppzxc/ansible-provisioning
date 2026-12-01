@@ -1,0 +1,10 @@
+# Ansible managed — RAID 상태 jsonl 회전 (#335). otelcol filelog는 fingerprint로 회전을 따라간다.
+/var/log/host-agents/raid.jsonl {
+    daily
+    rotate 3
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root root
+}
