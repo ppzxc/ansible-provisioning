@@ -30,9 +30,6 @@ PSEUDONYMS = {
 
 CASES: dict[str, dict[str, Any]] = {
     "no_token": {"_alert_notify": {"url": "https://hook.example.com/notify-0001"}},
-    "token_default_header": {
-        "_alert_notify": {"url": "https://hook.example.com/notify-0001", "token": "tok-fake-0002"}
-    },
     "token_named_header_ca": {
         "_alert_notify": {
             "url": "https://hook.example.com/notify-0001",

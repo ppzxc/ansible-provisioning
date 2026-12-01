@@ -66,7 +66,7 @@ def world(tmp_path):
     env_file.write_text(
         f"O2_HEALTH_URL='{o2.url}/healthz'\n"
         f"O2_WEBHOOK_URL='{hook.url}{WEBHOOK_URL_PATH}'\n"
-        "O2_WEBHOOK_AUTH_HEADER='X-NANOIT-ACCESS'\nO2_WEBHOOK_TOKEN='tok-123'\n"
+        "O2_WEBHOOK_AUTH_HEADER='X-Alert-Auth'\nO2_WEBHOOK_TOKEN='tok-123'\n"
         f"O2_HEALTH_STATE_DIR='{state}'\nO2_HEALTH_RENOTIFY_MINUTES='60'\n"
     )
     yield type("World", (), {"o2": o2, "hook": hook, "state": state, "env_file": env_file})
@@ -99,7 +99,7 @@ def test_failing_health_sends_one_p1_notification_to_the_webhook(world):
     assert res.returncode == 0, res.stderr
     (req,) = posts(world)
     assert req["path"] == WEBHOOK_URL_PATH
-    assert req["headers"]["X-NANOIT-ACCESS"] == "tok-123"
+    assert req["headers"]["X-Alert-Auth"] == "tok-123"
     assert req["headers"]["Content-Type"].startswith("text/plain")
     text = req["body"]
     assert not text.lstrip().startswith("{") and "\\n" not in text and "\n■ 조치" in text
@@ -180,12 +180,12 @@ def _rewrite_env(world, drop=(), add=""):
 
 
 @pytest.mark.spec("MON-222")
-def test_token_without_a_header_name_is_sent_as_x_nanoit_access(world):
+def test_token_without_a_header_name_is_refused_instead_of_guessing_a_name(world):
     _rewrite_env(world, drop=("O2_WEBHOOK_AUTH_HEADER",))
     world.o2.status = 503
-    assert run_check(world).returncode == 0
-    (req,) = posts(world)
-    assert req["headers"]["X-NANOIT-ACCESS"] == "tok-123" and "Authorization" not in req["headers"]
+    res = run_check(world)
+    assert res.returncode != 0 and posts(world) == []
+    assert "tok-123" not in res.stdout + res.stderr
 
 
 @pytest.mark.spec("MON-222")
@@ -194,7 +194,7 @@ def test_no_token_means_no_auth_header(world):
     world.o2.status = 503
     assert run_check(world).returncode == 0
     (req,) = posts(world)
-    assert not {"X-NANOIT-ACCESS", "Authorization"} & set(req["headers"])
+    assert not {"X-Alert-Auth", "Authorization"} & set(req["headers"])
 
 
 @pytest.mark.spec("MON-222")
@@ -219,7 +219,7 @@ def test_missing_config_fails_the_unit_and_names_the_missing_setting(world, miss
 # --- 배포 태스크 -------------------------------------------------------------------------------
 
 
-def _deploy(tmp_path, is_checker, os_path="modern", expect_ok=True, notify=None):
+def _deploy(tmp_path, is_checker, os_path="modern", expect_ok=True, notify=None, extra=None):
     t = tmp_path
     vars_ = yaml.safe_load((ROLE / "defaults" / "main.yml").read_text())
     vars_.update(yaml.safe_load((ROLE / "vars" / "main.yml").read_text()))
@@ -238,6 +238,7 @@ def _deploy(tmp_path, is_checker, os_path="modern", expect_ok=True, notify=None)
             "otelcol_systemd_unit_dir": str(t / "units"),
             "host_agents_owner": getpass.getuser(),
             "host_agents_group": grp.getgrgid(os.getgid()).gr_name,
+            **(extra or {}),
         }
     )
     (t / "sbin").mkdir()
@@ -294,22 +295,35 @@ def test_checker_host_gets_script_secret_env_and_five_minute_timer(tmp_path):
 @pytest.mark.spec("MON-223")
 def test_env_file_carries_token_and_header_name_only_when_the_notify_document_has_a_token(tmp_path):
     secret = "ALERT-TOKEN-FAKE-9"
-    (tmp_path / "with").mkdir()
-    res = _deploy(tmp_path / "with", True, notify={"url": "https://hook.example/SECRET", "token": secret})
-    env = (tmp_path / "with" / "etc" / "env").read_text()
-    assert f"O2_WEBHOOK_TOKEN='{secret}'" in env or f"O2_WEBHOOK_TOKEN={secret}" in env
-    assert "O2_WEBHOOK_AUTH_HEADER=X-NANOIT-ACCESS" in env and mode(tmp_path / "with" / "etc" / "env") == "0o600"
-    assert secret not in res.stdout + res.stderr
+    notify = {"url": "https://hook.example/SECRET", "token": secret}
     (tmp_path / "named").mkdir()
+    res = _deploy(tmp_path / "named", True, notify={**notify, "auth_header": "X-Alert-Auth"})
+    env = (tmp_path / "named" / "etc" / "env").read_text()
+    assert f"O2_WEBHOOK_TOKEN='{secret}'" in env or f"O2_WEBHOOK_TOKEN={secret}" in env
+    assert "O2_WEBHOOK_AUTH_HEADER=X-Alert-Auth" in env and mode(tmp_path / "named" / "etc" / "env") == "0o600"
+    assert secret not in res.stdout + res.stderr
+    # 인벤토리 변수로도 넣을 수 있고, OpenBao 문서의 auth_header가 있으면 그것이 우선한다.
+    (tmp_path / "inv").mkdir()
+    _deploy(tmp_path / "inv", True, notify=notify, extra={"o2_health_auth_header": "X-Inventory-Auth"})
+    assert "O2_WEBHOOK_AUTH_HEADER=X-Inventory-Auth" in (tmp_path / "inv" / "etc" / "env").read_text()
+    (tmp_path / "both").mkdir()
     _deploy(
-        tmp_path / "named",
+        tmp_path / "both",
         True,
-        notify={"url": "https://hook.example/SECRET", "token": secret, "auth_header": "X-Alert-Auth"},
+        notify={**notify, "auth_header": "X-Alert-Auth"},
+        extra={"o2_health_auth_header": "X-Inventory-Auth"},
     )
-    assert "O2_WEBHOOK_AUTH_HEADER=X-Alert-Auth" in (tmp_path / "named" / "etc" / "env").read_text()
+    assert "O2_WEBHOOK_AUTH_HEADER=X-Alert-Auth" in (tmp_path / "both" / "etc" / "env").read_text()
     (tmp_path / "without").mkdir()
     _deploy(tmp_path / "without", True)
     assert "O2_WEBHOOK_TOKEN" not in (tmp_path / "without" / "etc" / "env").read_text()
+
+
+@pytest.mark.spec("MON-220")
+def test_a_token_without_any_header_name_fails_the_deploy_before_any_change(tmp_path):
+    res = _deploy(tmp_path, True, expect_ok=False, notify={"url": "https://hook.example/SECRET", "token": "tok-x"})
+    assert res.returncode != 0 and not (tmp_path / "etc" / "env").exists()
+    assert "tok-x" not in res.stdout + res.stderr
 
 
 @pytest.mark.spec("MON-220")

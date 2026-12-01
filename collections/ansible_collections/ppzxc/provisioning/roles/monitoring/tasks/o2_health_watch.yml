@@ -3,7 +3,8 @@
 # OpenObserve 생존 타이머 — 검사하는 쪽 호스트(host_agents_o2_health_checker)에만 배포
 # ==============================================================================
 # OpenObserve 헬스(/healthz)가 실패하면 OpenObserve를 거치지 않고 알림 플랫폼 text/plain webhook으로 직접 P1을 보낸다.
-# webhook 주소는 OpenBao secrets/services/alert/notify의 url이고, 인증이 필요하면 token(선택)과 auth_header(선택, 기본 X-NANOIT-ACCESS)를 더한다.
+# webhook 주소는 OpenBao secrets/services/alert/notify의 url이고, 인증이 필요하면 token(선택)과 헤더 이름을 더한다.
+# 헤더 이름은 alert/notify의 auth_header, 없으면 인벤토리 o2_health_auth_header다(기본값 없음 — token이 있는데 이름이 없으면 배포 전에 중단).
 - name: "[MON-219] Assert the checker host uses the modern path so the health timer is not silently skipped"
   ansible.builtin.assert:
     that:
@@ -32,10 +33,13 @@
         that:
           - _alert_notify is mapping
           - (_alert_notify.url | default('')) is match('^https?://')
-          - (_alert_notify.auth_header | default('X-NANOIT-ACCESS', true)) is match('^[A-Za-z0-9-]+$')
+          - (_alert_notify.token | default('', true)) | length == 0
+            or ((_alert_notify.auth_header | default(o2_health_auth_header, true)) is match('^[A-Za-z0-9-]+$'))
+          - (_alert_notify.auth_header | default('', true)) | length == 0
+            or (_alert_notify.auth_header is match('^[A-Za-z0-9-]+$'))
         fail_msg: >-
           {{ inventory_hostname }}: OpenBao secrets/services/alert/notify의 url을 읽지 못했거나 형식이 잘못되어
-          OpenObserve 생존 타이머를 배포할 수 없습니다([구성] 로그 플랫폼 설정 반영 (OpenObserve)와 같은 값을 쓴다).
+          OpenObserve 생존 타이머를 배포할 수 없습니다(token이 있으면 헤더 이름(auth_header 또는 o2_health_auth_header)도 필요합니다. [구성] 로그 플랫폼 설정 반영 (OpenObserve)와 같은 값을 쓴다).
         quiet: true
 
     - name: "[MON-221] Ensure OpenObserve health config and state directories exist"

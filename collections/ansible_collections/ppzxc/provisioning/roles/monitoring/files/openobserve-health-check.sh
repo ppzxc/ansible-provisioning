@@ -39,6 +39,12 @@ if [ -e "$MARKER" ]; then
   [ "$age" -lt $(( RENOTIFY_MIN * 60 )) ] && exit 0
 fi
 
+# 헤더 이름은 기본값이 없다. token이 있는데 이름이 없으면 인증 없이 보내지 않고 멈춘다.
+if [ -n "${O2_WEBHOOK_TOKEN:-}" ] && [ -z "${O2_WEBHOOK_AUTH_HEADER:-}" ]; then
+  echo "openobserve-health: O2_WEBHOOK_TOKEN은 있는데 O2_WEBHOOK_AUTH_HEADER가 없습니다 — 통지를 보내지 않습니다" >&2
+  exit 1
+fi
+
 host="$(hostname -s 2>/dev/null || echo unknown)"
 # 본문은 알림 플랫폼의 text/plain 경로로 그대로 보낸다(JSON 래퍼·2000자 제한 없음).
 body="$(printf '%s\n' \
@@ -55,7 +61,7 @@ body="$(printf '%s\n' \
 {
   printf 'url = "%s"\n' "$O2_WEBHOOK_URL"
   printf 'header = "Content-Type: text/plain; charset=utf-8"\n'
-  [ -n "${O2_WEBHOOK_TOKEN:-}" ] && printf 'header = "%s: %s"\n' "${O2_WEBHOOK_AUTH_HEADER:-X-NANOIT-ACCESS}" "$O2_WEBHOOK_TOKEN"
+  [ -n "${O2_WEBHOOK_TOKEN:-}" ] && printf 'header = "%s: %s"\n' "$O2_WEBHOOK_AUTH_HEADER" "$O2_WEBHOOK_TOKEN"
 } | curl -fsS -o /dev/null --max-time 15 -K - --data-binary "$body" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -ne 0 ]; then

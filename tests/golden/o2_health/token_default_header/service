@@ -1,9 +1,0 @@
-# Ansible managed
-[Unit]
-Description=OpenObserve health check (direct P1 webhook on failure)
-Documentation=https://example.com/runbooks/alerts.md
-
-[Service]
-Type=oneshot
-Environment=O2_HEALTH_ENV_FILE=/etc/openobserve-health/env
-ExecStart=/usr/local/sbin/openobserve-health-check

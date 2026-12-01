@@ -83,7 +83,7 @@ python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 
   빠지고 22나 호스트명으로 짐작하지 않는다. 문서는 있는데 `ssh`가 없거나 주소·포트가 잘못되면, 또 OpenBao 조회가 실패하면(403 등) 그 자리에서 중단한다.
   `via` Endpoint는 주소를 그대로 쓴다(해석하지 않는다).
 - OpenObserve 생존 타이머(`openobserve-health.timer`)는 5분마다 `OpenObserve /healthz`를 확인하고, 실패하면 OpenBao `secrets/services/alert/notify`의 `url`(선택 `token`·`auth_header`,
-  기본 헤더 이름 `X-NANOIT-ACCESS`)로 OpenObserve를 거치지 않고 P1을 직접 보낸다. 같은 장애는 `o2_health_renotify_minutes`(기본 60)마다만 다시 통지하고 복구 통지는 없다.
+  헤더 이름은 `auth_header` 또는 인벤토리 `o2_health_auth_header`이고 기본값은 없다)로 OpenObserve를 거치지 않고 P1을 직접 보낸다. 같은 장애는 `o2_health_renotify_minutes`(기본 60)마다만 다시 통지하고 복구 통지는 없다.
   검사 호스트가 modern 경로가 아니면 조용히 건너뛰지 않고 중단한다(`MON-219`).
 - 규칙 구현: `plugins/module_utils/host_agents_tcpcheck.py`(필터 `ppzxc.provisioning.host_agents_tcpcheck_targets`), `files/openobserve-health-check.sh`, `templates/openobserve-health.{env,service,timer}.j2`.
   렌더링 결과는 infra-automation(68f1421cae06) 골든과 같다(`tests/golden/o2_health/`, 생성기 `scripts/golden/render_o2_health.py`).
@@ -185,7 +185,7 @@ python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 
 | `MON-215` | `Ensure otelcol-contrib is enabled and started (raw, sentinel)` | `ansible.builtin.raw` | legacy_el7 | `raw_service_cmd`: `is-enabled`/`is-active` 확인 후에만 enable/start (systemd 219에는 `enable --now`가 없음) |
 | `MON-216` | `Verify otelcol-contrib stayed alive after restart (raw)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `Restart otelcol-contrib (raw)` 핸들러와 같은 topic을 listen하는 핸들러(`include_tasks`)가 재시작 뒤 `otelcol_alive_grace_seconds`(기본 5초) 대기 후 CentOS 6 `service status`, CentOS 7 `systemctl is-active`를 확인. 죽었으면 `start`를 1회 재시도·재확인하고, 그래도 죽어 있으면 로그 꼬리(`tail -n 20`/`journalctl -n 20`)와 함께 그 호스트만 실패(나머지 호스트는 계속). 변경이 없으면 핸들러가 돌지 않아 실행되지 않음(`changed=0` 유지), `changed_when: false`. 재시작 핸들러는 종료코드를 삼키고(`failed_when: false`) 실패 판정은 이 핸들러가 전담. EL7은 `activating`(auto-restart) 동안 대기 후 재확인. 기본값 근거는 `roles/monitoring/defaults/main.yml`. modern 경로는 대상 아님 |
 | `MON-219` | `Assert the checker host uses the modern path so the health timer is not silently skipped` | `ansible.builtin.assert` | 순수 검사. 검사 호스트가 legacy이면 중단 |
-| `MON-220` | `Assert the alert webhook URL is available for the health timer` | `ansible.builtin.assert` | 순수 검사. `alert/notify`의 `url` 형식과 `auth_header` 문자 집합. 배포 전에 중단. 문서 읽기는 `no_log` |
+| `MON-220` | `Assert the alert webhook URL is available for the health timer` | `ansible.builtin.assert` | 순수 검사. `alert/notify`의 `url` 형식과 헤더 이름 문자 집합. `token`이 있는데 `auth_header`·`o2_health_auth_header`가 모두 없으면 중단. 배포 전에 중단. 문서 읽기는 `no_log` |
 | `MON-221` | `Ensure OpenObserve health config and state directories exist` | `ansible.builtin.file` | `0700`, 검사 호스트만 |
 | `MON-222` | `Deploy the OpenObserve health check script` | `ansible.builtin.copy` | `0755` |
 | `MON-223` | `Deploy the OpenObserve health env file (0600, no_log, no diff)` | `ansible.builtin.template` | `0600`, `no_log`, `diff: false`. 토큰은 문서에 있을 때만 |

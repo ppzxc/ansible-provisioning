@@ -191,6 +191,8 @@ o2_health_config_dir: /etc/openobserve-health
 o2_health_state_dir: /var/lib/openobserve-health
 o2_health_script_path: /usr/local/sbin/openobserve-health-check
 o2_health_interval: 5min
+# 알림 webhook 인증 헤더 이름. OpenBao alert/notify의 auth_header가 우선하고, 없으면 이 값(인벤토리)을 쓴다. token이 있으면 둘 중 하나는 필수다.
+o2_health_auth_header: ""
 o2_health_renotify_minutes: 60
 otel_tcpcheck_enabled: "{{ host_agents_o2_health_checker | length > 0 and inventory_hostname == host_agents_o2_health_checker }}"
 otel_tcpcheck_interval: "60s"
