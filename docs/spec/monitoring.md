@@ -40,6 +40,23 @@
 필수 키 누락, `security_logs` 경로·필수 백업 경로를 겨냥한 제외, 잘못된 글롭·버킷 이름·불리언은 **호스트를 바꾸기 전에** 그 호스트만
 실패시킨다(check 모드 포함). 결과 `host_agents_inputs`에는 비밀 값이 없고, 비밀은 `host_agents_secrets` 팩트로만 둔다.
 
+## 컨테이너 로그 레벨 매핑
+
+`otel_container_logs`가 켜진 호스트의 컨테이너 JSON 로그는 `level`(없으면 `log.level`) 값을 소문자로 비교해 아래 표대로 severity로 올린다(`filelog/containers`의 `severity_parser`).
+**이 표가 단일 출처다.** 수집기 렌더링의 `error`·`fatal` 단어는 이 표와 같아야 하고(테스트가 비교한다), 한쪽만 바꾸면 알림이 조용히 어긋난다.
+
+| severity | 레벨 단어 |
+|---|---|
+| `trace` | `trace` |
+| `debug` | `debug` |
+| `info` | `info` |
+| `warn` | `warn`, `warning` |
+| `error` | `error`, `err`, `severe` |
+| `fatal` | `fatal`, `critical`, `panic`, `dpanic` |
+
+출처: OpenObserve Config의 컨테이너 오류 알림 SQL이 같은 목록(`error`·`fatal` 행의 단어 전부)을 `WHERE lower(severity) IN ('error','err','severe','fatal','critical','panic','dpanic')`로 쓴다.
+OpenObserve Config 쪽은 이 표를 출처로 적고 자기 SQL을 검사한다(infra-automation 쪽 변경은 별도 이슈).
+
 ## CentOS 6/7 raw 경로 (Raw Provisioning Path)
 
 python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 쓸 수 없어 모든 원격 작업이 `ansible.builtin.raw`다(ADR-0005, ADR-0006 §2.8~2.9). modern과 같은 템플릿을 컨트롤러에서
@@ -118,7 +135,10 @@ python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 
 | `MON-064` | `Decide whether the journald receiver is needed` | `ansible.builtin.set_fact` | modern | 순수 함수 |
 | `MON-065` | `Deploy otelcol secrets env file (0600, no_log, no diff)` | `ansible.builtin.template` | modern | Checksum 비교 (`no_log`, `diff: false`) |
 | `MON-066` | `Reload systemd units when the otelcol unit changed` | `ansible.builtin.systemd` | modern | 유닛 변경 시에만 실행 (`daemon_reload`) |
+| `MON-067` | `Look up the docker socket group (only when docker metrics are enabled)` | `ansible.builtin.getent` | modern | 읽기 전용, `check_mode: false` (그룹이 있으면 `MON-002`가 otelcol을 추가) |
 | `MON-068` | `Remove the obsolete rsyslog container rule (container logs are read from json-file)` | `ansible.builtin.file` | modern | 파일이 없으면 `ok` (이전 journald 드라이버 구현이 둔 규칙만 제거, 변경 시 `Restart rsyslog` 핸들러) |
+| `MON-072` | `Remove the legacy docker.service.wants link of the otelcol unit` | `ansible.builtin.file` | modern | 링크가 없으면 `ok`, 있으면 제거(옛 GitHub 조직 웹훅 수신기), systemd만 |
+| `MON-073` | `Reload systemd units when the docker.service.wants link changed` | `ansible.builtin.systemd` | modern | 링크가 바뀐 때만 실행 (`daemon_reload`) |
 | `MON-100` | `Probe remote hash and mode of the target file (raw, read-only)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | `changed_when: false`, `check_mode: false` (ADR-0005 sentinel 입력) |
 | `MON-101` | `Read the remote file for the check-mode diff (raw, read-only, never for secrets)` | `ansible.builtin.raw` | legacy_el6, legacy_el7 | 읽기 전용, `check_mode: false`, check 모드·비시크릿 파일에서만 실행 |
 | `MON-102` | `Show controller-rendered vs remote diff in check mode (secret files excluded)` | `ansible.builtin.debug` | legacy_el6, legacy_el7 | 읽기 전용 (unified diff 출력, 시크릿 env 제외) |
