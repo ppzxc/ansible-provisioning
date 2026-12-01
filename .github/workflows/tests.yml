@@ -28,6 +28,13 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync
+      - uses: actions/cache@v4
+        with:
+          # ppzxc는 저장소 소속이라 캐시하지 않는다(오래된 복사본이 체크아웃을 덮으면 안 된다).
+          path: |
+            collections/ansible_collections/ansible
+            collections/ansible_collections/community
+          key: collections-${{ hashFiles('collections/requirements.yml') }}
       - run: uv run ansible-galaxy collection install -r collections/requirements.yml -p collections
       - name: secrets (gitleaks, 저장소 전체)
         run: bash scripts/secret-scan.sh --all
@@ -58,17 +65,29 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync
+      - uses: actions/cache@v4
+        with:
+          # ppzxc는 저장소 소속이라 캐시하지 않는다(오래된 복사본이 체크아웃을 덮으면 안 된다).
+          path: |
+            collections/ansible_collections/ansible
+            collections/ansible_collections/community
+          key: collections-${{ hashFiles('collections/requirements.yml') }}
       - run: uv run ansible-galaxy collection install -r collections/requirements.yml -p collections
       - name: 버전 기록
         run: |
           uv run python --version
           uv run ansible --version | head -1
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/otelcol-*.tgz
+          # 아래 fetch 버전 쌍과 같이 올린다. 캐시가 있어도 SHA256은 매번 다시 검사한다.
+          key: otelcol-0.119.0-0.161.0-linux-amd64
       - name: 실제 otelcol-contrib 바이너리(하네스 시험용, 고정 버전·SHA256)
         run: |
           fetch() {  # $1 버전 $2 sha256(amd64, roles/agent_binary/vars/main.yml과 같은 값) $3 환경 변수
             d="$RUNNER_TEMP/otelcol-$1"; mkdir -p "$d"
             base=https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download
-            curl -fsSL -o "$d.tgz" "$base/v$1/otelcol-contrib_$1_linux_amd64.tar.gz"
+            [ -f "$d.tgz" ] || curl -fsSL -o "$d.tgz" "$base/v$1/otelcol-contrib_$1_linux_amd64.tar.gz"
             echo "$2  $d.tgz" | sha256sum -c -
             tar -xzf "$d.tgz" -C "$d" otelcol-contrib
             echo "$3=$d/otelcol-contrib" >> "$GITHUB_ENV"
@@ -92,5 +111,12 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --all-groups
+      - uses: actions/cache@v4
+        with:
+          # ppzxc는 저장소 소속이라 캐시하지 않는다(오래된 복사본이 체크아웃을 덮으면 안 된다).
+          path: |
+            collections/ansible_collections/ansible
+            collections/ansible_collections/community
+          key: collections-${{ hashFiles('collections/requirements.yml') }}
       - run: uv run ansible-galaxy collection install -r collections/requirements.yml -p collections
       - run: uv run molecule test -s ${{ matrix.scenario }}
