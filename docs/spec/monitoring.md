@@ -40,6 +40,23 @@
 필수 키 누락, `security_logs` 경로·필수 백업 경로를 겨냥한 제외, 잘못된 글롭·버킷 이름·불리언은 **호스트를 바꾸기 전에** 그 호스트만
 실패시킨다(check 모드 포함). 결과 `host_agents_inputs`에는 비밀 값이 없고, 비밀은 `host_agents_secrets` 팩트로만 둔다.
 
+## 컨테이너 로그 레벨 매핑
+
+`otel_container_logs`가 켜진 호스트의 컨테이너 JSON 로그는 `level`(없으면 `log.level`) 값을 소문자로 비교해 아래 표대로 severity로 올린다(`filelog/containers`의 `severity_parser`).
+**이 표가 단일 출처다.** 수집기 렌더링의 `error`·`fatal` 단어는 이 표와 같아야 하고(테스트가 비교한다), 한쪽만 바꾸면 알림이 조용히 어긋난다.
+
+| severity | 레벨 단어 |
+|---|---|
+| `trace` | `trace` |
+| `debug` | `debug` |
+| `info` | `info` |
+| `warn` | `warn`, `warning` |
+| `error` | `error`, `err`, `severe` |
+| `fatal` | `fatal`, `critical`, `panic`, `dpanic` |
+
+출처: OpenObserve Config의 컨테이너 오류 알림 SQL이 같은 목록(`error`·`fatal` 행의 단어 전부)을 `WHERE lower(severity) IN ('error','err','severe','fatal','critical','panic','dpanic')`로 쓴다.
+OpenObserve Config 쪽은 이 표를 출처로 적고 자기 SQL을 검사한다(infra-automation 쪽 변경은 별도 이슈).
+
 ## 태스크
 
 | ID | 태스크 이름 | 모듈 | 멱등성·비고 |

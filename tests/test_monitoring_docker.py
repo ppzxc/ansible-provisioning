@@ -35,7 +35,9 @@ def test_docker_group_is_looked_up_only_when_docker_metrics_are_on_and_feeds_the
     assert look["check_mode"] is False and look["failed_when"] is False
     assert look["ansible.builtin.getent"]["key"] == "{{ otel_docker_group }}"
     assert "host_agents_inputs.otel_docker_metrics | bool" in look["when"]
-    assert next(i for i, n in enumerate(names) if "[MON-067]" in n) < next(i for i, n in enumerate(names) if "[MON-002]" in n)
+    assert next(i for i, n in enumerate(names) if "[MON-067]" in n) < next(
+        i for i, n in enumerate(names) if "[MON-002]" in n
+    )
     groups = _task("[MON-002]", tasks)["ansible.builtin.user"]["groups"]
     assert "otel_docker_group" in groups and "_otelcol_docker_group" in groups
 

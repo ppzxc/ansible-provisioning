@@ -63,6 +63,17 @@ jobs:
         run: |
           uv run python --version
           uv run ansible --version | head -1
+      - name: 실제 otelcol-contrib 바이너리(하네스 시험용, 고정 버전·SHA256)
+        run: |
+          fetch() {  # $1 버전 $2 sha256(amd64, roles/agent_binary/vars/main.yml과 같은 값) $3 환경 변수
+            d="$RUNNER_TEMP/otelcol-$1"; mkdir -p "$d"
+            curl -fsSL -o "$d.tgz" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$1/otelcol-contrib_$1_linux_amd64.tar.gz"
+            echo "$2  $d.tgz" | sha256sum -c -
+            tar -xzf "$d.tgz" -C "$d" otelcol-contrib
+            echo "$3=$d/otelcol-contrib" >> "$GITHUB_ENV"
+          }
+          fetch 0.119.0 4ee77545daaad658f7282bff98704bc1f31107890e2a2e1d4b1fc31da4648111 OTELCOL_BIN_0_119_0
+          fetch 0.161.0 778c689efa681ff6e4722ce9f66b9b7f57c3ba009ab2e2b43dc2e0315862c731 OTELCOL_BIN_0_161_0
       - run: uv run pytest -n 4 --timeout=900 --durations=10
 
   # molecule: systemd 컨테이너(Docker)에 롤을 적용한다. 시나리오마다 한 잡. 컨트롤러가 고정 버전 바이너리를 GitHub에서 받는다.
