@@ -1,0 +1,66 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 공개 저장소라 로그도 공개다. 시크릿을 주입하지 않고 읽기 권한만 쓴다.
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  # 커밋 hook과 같은 정적 검사를 저장소 전체에 돌린다(hook은 로컬에서 우회될 수 있다).
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync
+      - run: uv run ansible-galaxy collection install -r collections/requirements.yml -p collections
+      - name: secrets (gitleaks, 저장소 전체)
+        run: bash scripts/secret-scan.sh --all
+      - name: infra details (저장소 전체)
+        run: uv run python scripts/check_infra_details.py --all
+      - name: 3-Way Spec
+        run: uv run python scripts/validate_specs.py
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run ansible-lint --nocolor
+
+  # 전체 pytest(slow 포함: ansible-playbook 로컬 E2E). 6분할한다
+  # (tests/conftest.py의 TEST_SHARD).
+  pytest:
+    name: pytest (${{ matrix.shard }}/6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      TEST_SHARD: ${{ matrix.shard }}/6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync
+      - run: uv run ansible-galaxy collection install -r collections/requirements.yml -p collections
+      - name: 버전 기록
+        run: |
+          uv run python --version
+          uv run ansible --version | head -1
+      - run: uv run pytest -n 4 --timeout=900 --durations=10

@@ -9,8 +9,15 @@ dependencies = []
 dev = [
   "ansible-core==2.21.4",
   "ansible-lint>=25.9,<27",
+  "jsonschema==4.26.0",
+  "PyYAML==6.0.3",
   "pytest==9.0.2",
+  "pytest-xdist==3.8.0",
+  "pytest-timeout>=2.4,<3",
   "ruff>=0.14,<1",
+  "mypy>=1.18,<2",
+  "types-PyYAML",
+  "types-jsonschema",
 ]
 molecule = [
   "molecule==26.8.0",
@@ -24,9 +31,44 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["collections", "."]
+# 순수 Python 핵심은 인접 컬렉션의 plugins/module_utils/에 있다. collections/를 경로에 두면
+# `from ansible_collections.ppzxc.provisioning.plugins.module_utils.x import ...`로 그대로 import된다.
+# 테스트는 tests/ 한 폴더에 평평하게 두고 서로 `import openbao_fake`처럼 가져온다(tests·scripts를 경로에 둔다).
+pythonpath = ["collections", ".", "tests", "scripts"]
+markers = [
+  "slow: ansible-playbook을 실제로 실행하는 테스트(tests/conftest.py가 자동 표시, 커밋 hook은 제외, CI는 실행)",
+  "spec(id): 이 테스트가 검증하는 Spec ID(3-Way Spec 검증기가 읽는다)",
+]
 addopts = "-p no:cacheprovider --strict-markers"
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+extend-exclude = ["collections/ansible_collections/community", "collections/ansible_collections/ansible"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PL", "RUF"]
+ignore = [
+  "PLR2004", # 테스트의 기대값 리터럴
+  "PLR0913", # 필터 어댑터는 Ansible 인자 순서를 그대로 받는다
+  "RUF001",  # 한국어 문장 부호(·, —)
+  "RUF002",
+  "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLC0415", "E402"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "collections:tests:scripts"
+explicit_package_bases = true
+namespace_packages = true
+files = ["collections/ansible_collections/ppzxc/provisioning/plugins", "scripts", "tests"]
+# test_*.py는 pytest가 검증한다(fixture·dict 접근이 많아 엄격한 타입을 걸지 않는다). 하네스(conftest·openbao_fake)는 본다.
+exclude = ["collections/ansible_collections/(community|ansible)/", "tests/test_"]
+
+[[tool.mypy.overrides]]
+module = ["ansible.*"]
+ignore_missing_imports = true
