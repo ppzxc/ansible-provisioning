@@ -9,11 +9,10 @@ import subprocess
 
 import pytest
 import yaml
+from _entry_harness import ENTRY, SECRETS, clone_host, entry_inventory, run_entry
 from _helpers import ROLES, ROOT_DIR, flat_tasks, load_tasks
-from test_host_agents_playbook import SECRETS, _clone_host, _inventory, run_entry
 
 ROLE = ROLES / "monitoring"
-ENTRY = ROOT_DIR / "playbooks" / "host_agents.yml"
 
 
 def _tasks(name):
@@ -130,20 +129,20 @@ def test_probe_tasks_are_read_only_and_run_in_check_mode():
 
 @pytest.fixture
 def host(tmp_path, fake_openbao):
-    _clone_host(fake_openbao, "host-n1")
+    clone_host(fake_openbao, "host-n1")
     return fake_openbao
 
 
 @pytest.mark.spec("MON-020")
 def test_a_host_that_is_not_reachable_with_the_managed_account_fails_pointing_at_site_yml(tmp_path, host):
-    res, out = run_entry(tmp_path, host, _inventory(tmp_path, ["host-n1"]), target="host-n1", ssh_rc=255)
+    res, out = run_entry(tmp_path, host, entry_inventory(tmp_path, ["host-n1"]), target="host-n1", ssh_rc=255)
     assert res.returncode != 0 and out == {}
     assert "site.yml" in res.stdout + res.stderr and "MON-020" in res.stdout + res.stderr
 
 
 @pytest.mark.spec("MON-020")
 def test_local_inventory_mode_trusts_the_inventory_connection_and_skips_the_provisioning_assert(tmp_path, host):
-    inv = _inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": _local_docs()})
+    inv = entry_inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": _local_docs()})
     res, out = run_entry(tmp_path, host, inv, target="host-n1")
     assert res.returncode == 0, res.stdout + res.stderr
     assert re.search(r"skipping: \[host-n1\]", _task_block(res.stdout, "MON-020"))
@@ -169,7 +168,7 @@ def _task_block(stdout, spec_id):
 @pytest.mark.spec("MON-036")
 @pytest.mark.spec("MON-039")
 def test_probe_sets_os_facts_and_resource_attributes_on_the_host(tmp_path, host):
-    inv = _inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": _local_docs()})
+    inv = entry_inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": _local_docs()})
     res, _ = run_entry(tmp_path, host, inv, target="host-n1", extra_vars={"deployment_environment": "staging"})
     assert res.returncode == 0, res.stdout + res.stderr
     for sid in ("MON-021", "MON-022", "MON-036", "MON-039"):
@@ -178,7 +177,7 @@ def test_probe_sets_os_facts_and_resource_attributes_on_the_host(tmp_path, host)
 
 @pytest.mark.spec("MON-037")
 def test_an_unknown_environment_fails_before_any_change(tmp_path, host):
-    inv = _inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": _local_docs()})
+    inv = entry_inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": _local_docs()})
     res, _ = run_entry(tmp_path, host, inv, target="host-n1", extra_vars={"deployment_environment": "prod"})
     assert res.returncode != 0 and "리소스 속성 검증 실패" in res.stdout + res.stderr
 
@@ -188,11 +187,11 @@ def test_a_backup_only_host_skips_every_otelcol_task_and_needs_no_collection_tok
     no_token = {k: v for k, v in SECRETS.items() if k != "ingest_token"}
     docs = _local_docs()
     docs["secrets/assets/+/agents"] = no_token
-    inv = _inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": docs})
+    inv = entry_inventory(tmp_path, ["host-n1"], source="local", local_docs={"host-n1": docs})
     data = yaml.safe_load(inv.read_text())
     data["all"]["children"]["host_agents_backup_only"] = {"hosts": {"host-n1": {}}}
     inv.write_text(yaml.safe_dump(data))
-    res, _ = run_entry(tmp_path, host, inv, target="host-n1", tags="all", extra_vars={"enable_backup": False})
+    res, _ = run_entry(tmp_path, host, inv, target="host-n1", tags="all", keep_enabled=("enable_otelcol",))
     assert res.returncode == 0, res.stdout + res.stderr
     otel_ids = {
         m for t in _tasks("main.yml") if "block" not in t for m in re.findall(r"\[(MON-\d{3}(?:-[A-Z]+)?)\]", _name(t))

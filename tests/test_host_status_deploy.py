@@ -8,8 +8,8 @@ import re
 import subprocess
 
 import pytest
+from _entry_harness import ENTRY
 from golden.render_host_status import ROLE, ROOT, TEMPLATES, collect
-from test_monitoring_role import ENTRY
 
 GOLDEN = ROOT / "tests" / "golden" / "host_status"
 EXPECTED = json.loads((GOLDEN / "files_and_modes.json").read_text(encoding="utf-8"))

@@ -18,13 +18,13 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _entry_harness import ENTRY, entry_extra_args
 from _helpers import ROOT_DIR, stub_bin
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-ENTRY = ROOT_DIR / "playbooks" / "host_agents.yml"
 O2, S3 = "o2.example.test", "s3.example.test"
 BEGIN, END = "# BEGIN ppzxc.provisioning service-address-pin", "# END ppzxc.provisioning service-address-pin"
 BASE_LINES = "127.0.0.1 localhost\n192.0.2.200 other.example.test\n"
@@ -135,19 +135,7 @@ class Env:
         (self.tmp / "inv.yml").write_text(yaml.safe_dump(inv))
         cmd = ["ansible-playbook", "-i", str(self.tmp / "inv.yml"), str(ENTRY), "-e", "target_hosts=servers"]
         # 설치·설정(otel) 단계는 이 머신에 깔지 않게 끈다: 핀과 앞 단계(프로브·입력 해석)만 본다.
-        cmd += [
-            "-e",
-            "ansible_become=false",
-            "-e",
-            "enable_otelcol=false",
-            "-e",
-            "enable_backup=false",
-            "-e",
-            "enable_raid_status=false",
-            "-e",
-            "enable_time_sync=false",
-            *args,
-        ]
+        cmd += [*entry_extra_args(), *args]
         if tags:
             cmd += ["--tags", tags]
         env = dict(os.environ, CURL_CA_BUNDLE=str(self.ca), ANSIBLE_NOCOLOR="1")
