@@ -75,6 +75,19 @@
       check_mode: false
       when: host_agents_os_path == 'modern'
 
+    - name: "[BAK-201] Check which conditional standard backup paths exist (raw, read-only)"
+      ansible.builtin.raw: "{{ backup_conditional_paths | ppzxc.provisioning.raw_exists_cmd }}"
+      register: _backup_conditional_raw
+      changed_when: false
+      check_mode: false
+      when: host_agents_is_legacy | bool
+
+    - name: "[BAK-202] Present the raw probe like the modern stat results"
+      ansible.builtin.set_fact:
+        _backup_conditional:
+          results: "{{ _backup_conditional_raw.stdout | default('') | ppzxc.provisioning.raw_exists_results(backup_conditional_paths) }}"
+      when: host_agents_is_legacy | bool
+
     # 버전 행: legacy_el6(CentOS 6)는 Go 1.23 빌드 행, 그 외는 default (monitoring vars의 host_agents_version_row).
     - name: "[BAK-012] Derive repository, source list, excludes and schedule"
       ansible.builtin.set_fact:
@@ -326,7 +339,11 @@
         - _backup_repo_probe is not skipped
         - _backup_repo_probe.rc != 0
 
-# CentOS 6/7 raw 경로(legacy.yml)는 후속 티켓(#9)이 이 자리에 더한다.
+# CentOS 6/7 (legacy_el6, legacy_el7): 모듈을 쓸 수 없으므로 raw 경로(공용 raw 헬퍼)로 같은 템플릿을 적용한다.
+# static import이므로 when이 가져온 태스크에 전파되고 태그는 legacy.yml 안의 블록이 정한다.
+- name: "Apply the backup on CentOS 6/7 (raw path)"
+  ansible.builtin.import_tasks: legacy.yml
+  when: host_agents_is_legacy | bool
 
 - name: "Emit the inventory registration event"
   when: enable_backup | bool

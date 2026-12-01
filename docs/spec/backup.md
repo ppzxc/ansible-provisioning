@@ -1,8 +1,8 @@
 # backup 롤: 백업 에이전트 현대 경로 (BAK-*)
 
-백업 에이전트(`restic` + `resticprofile`)를 다루는 롤 `ppzxc.provisioning.backup`. 현대 경로(modern: RHEL 8+/Ubuntu)만 갖는다.
+백업 에이전트(`restic` + `resticprofile`)를 다루는 롤 `ppzxc.provisioning.backup`. 현대 경로(modern: RHEL 8+/Ubuntu)와 CentOS 6/7 raw 경로(legacy_el6, legacy_el7)를 갖는다.
 호스트마다 RustFS(S3) 버킷 루트의 전용 repo에 일일 백업을 하고, 설치 끝에 등록 이벤트(`job=inventory`)를 OpenObserve `backup_logs`로 보낸다.
-태스크 파일: `roles/backup/tasks/{main,host_key_policy}.yml`. 후속 티켓이 같은 ID 체계로 이 표에 더한다: CentOS 6/7 raw 경로(`BAK-2xx`, 티켓 #9), Repo Maintenance는 이 저장소로 옮기지 않는다.
+태스크 파일: `roles/backup/tasks/{main,legacy,host_key_policy}.yml`. Repo Maintenance는 이 저장소로 옮기지 않는다.
 
 ## 공용 배포 태스크와 버전 표 (BAK-001)
 
@@ -88,9 +88,31 @@ RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽�
 | `BAK-052` | `Initialize the restic repository when it does not exist` | `tests/test_backup.py` |
 | `BAK-060` | `Assert the controller OpenObserve ingestion token exists` | `tests/test_backup.py` |
 | `BAK-061` | `Emit the job=inventory event to backup_logs` | `tests/test_backup.py` |
+| `BAK-201` | `Check which conditional standard backup paths exist (raw, read-only)` | `tests/test_backup_raw.py` |
+| `BAK-202` | `Present the raw probe like the modern stat results` | `tests/test_backup_raw.py` |
+| `BAK-203` | `Ensure restic and result directories exist (raw)` | `tests/test_backup_raw.py` |
+| `BAK-204` | `Deploy restic credentials env file (raw, 0600, no_log, no diff)` | `tests/test_backup_raw.py` |
+| `BAK-205` | `Deploy restic repository password file (raw, 0600, no_log, no diff)` | `tests/test_backup_raw.py` |
+| `BAK-206` | `Deploy the backup result hook (raw, POSIX sh, one JSON line per run)` | `tests/test_backup_raw.py` |
+| `BAK-207` | `Deploy logrotate configuration for backup.jsonl (raw)` | `tests/test_backup_raw.py` |
+| `BAK-208` | `Deploy resticprofile profile (raw, validated with resticprofile show)` | `tests/test_backup_raw.py` |
+| `BAK-209` | `Deliver pinned restic binary (raw)` | `tests/test_backup_raw.py` |
+| `BAK-210` | `Deliver pinned resticprofile binary (raw)` | `tests/test_backup_raw.py` |
+| `BAK-211` | `Switch restic install symlink to the delivered version (raw)` | `tests/test_backup_raw.py` |
+| `BAK-212` | `Switch resticprofile install symlink to the delivered version (raw)` | `tests/test_backup_raw.py` |
+| `BAK-213` | `Deploy backup cron.d schedule (raw)` | `tests/test_backup_raw.py` |
+| `BAK-215` | `Probe whether the restic repository exists (raw, read-only, restic cat config)` | `tests/test_backup_raw.py` |
+| `BAK-216` | `Fail when the repository probe errors for a reason other than a missing repository` | `tests/test_backup_raw.py` |
+| `BAK-217` | `Initialize the restic repository when it does not exist (raw)` | `tests/test_backup_raw.py` |
+| `BAK-218` | `Fail before the backup files are written when sqlite3 is missing on a host that uses backup_sqlite_snapshots (raw, read-only probe)` | `tests/test_backup_raw.py` |
+| `BAK-219` | `Deploy the SQLite snapshot script (raw, POSIX sh, run-before hook)` | `tests/test_backup_raw.py` |
 | `BAK-220` | `Assert the host key policy allows deletes under locks/ only` | `tests/test_backup_host_key_policy.py` |
 
-> 예약 번호: `BAK-221`·`BAK-222`는 의도적으로 건너뛴 번호이며 태스크가 없다(재사용하지 않는다).
+> 예약 번호: `BAK-214`(IA에서 비어 있던 번호)·`BAK-221`·`BAK-222`는 의도적으로 건너뛴 번호이며 태스크가 없다(재사용하지 않는다).
+
+## CentOS 6/7 raw 경로
+
+AnsiballZ 모듈을 쓸 수 없어 모든 원격 작업이 raw다. 같은 템플릿을 컨트롤러에서 렌더링해(`lookup('template')`) 공용 롤 `raw_provisioning`(`upload`)으로 올리고, 바이너리는 `agent_binary`(`raw_deliver`·`raw_switch`)로 전달·전환한다. 결과 설정·일정은 현대 경로 골든(`tests/golden/backup/`)과 바이트까지 같다(`BAK-208` 등). 버전 행은 CentOS 6이 `legacy_el6`(restic 0.17.3, resticprofile 0.29.1), CentOS 7이 `default`다. `--check`는 대상을 바꾸지 않고(비밀 파일은 내용 없이 알림만), 두 번째 실행은 변경 0건이다. 태그 분리는 현대 경로와 같다(설치·스케줄·repo init `agents_install`, 설정 `agents_config`).
 
 ## 백업 관측성 및 알림 계약
 
