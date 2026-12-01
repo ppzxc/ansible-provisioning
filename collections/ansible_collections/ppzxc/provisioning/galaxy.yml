@@ -6,7 +6,7 @@ readme: README.md
 version: 0.1.0
 authors:
   - ppzxc
-description: 서버 프로비저닝 롤(otelcol, restic …)
+description: 서버 프로비저닝 롤(monitoring, backup …)
 license: ["GPL-3.0-or-later"]
 tags: ["provisioning", "monitoring", "backup"]
 repository: https://github.com/ppzxc/ansible-provisioning

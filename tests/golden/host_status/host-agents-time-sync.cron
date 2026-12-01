@@ -1,0 +1,4 @@
+# Ansible managed — 시각 동기 수집기 (#336). 읽기 전용이며 결과는 /var/log/host-agents/time-sync.jsonl에 남는다.
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/5 * * * * root TIME_SYNC_LOG=/var/log/host-agents/time-sync.jsonl TIME_SYNC_TIMEOUT=20 /usr/local/sbin/host-agents-time-sync >/dev/null 2>&1

@@ -14,3 +14,5 @@ collections/ansible_collections/*
 !collections/ansible_collections/ppzxc
 collections/ansible_collections/ppzxc/*
 !collections/ansible_collections/ppzxc/provisioning
+.bin/
+.infra-denylist

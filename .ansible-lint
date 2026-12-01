@@ -4,9 +4,10 @@ exclude_paths:
   - .venv/
   - .logs/
   - output/
+  - tests/golden/
   - collections/ansible_collections/community/
   - collections/ansible_collections/ansible/
 offline: true
 skip_list:
-  # 사용자 설정 변수는 롤과 무관하게 provisioning_* 한 이름공간을 쓴다.
+  # 사용자 설정 변수는 롤과 무관하게 provisioning_* 한 이름공간을 쓴다(Host Agents 두 롤은 ADR-0001 예외).
   - var-naming[no-role-prefix]

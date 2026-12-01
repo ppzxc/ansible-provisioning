@@ -1,0 +1,209 @@
+---
+# monitoring 롤 변수 기본값. 변수 이름은 infra-automation과 같다(ADR-0001).
+# OpenTelemetry Collector Contrib
+# Host Agents Backup Only(인벤토리 그룹 host_agents_backup_only) 호스트는 otelcol을 설치·설정하지 않고 백업만 받는다.
+# 그룹 소속에서 파생한다 — Semaphore Static 인벤토리에는 저장소 inventory/group_vars가 적용되지 않는다.
+enable_otelcol: "{{ 'host_agents_backup_only' not in group_names }}"
+otelcol_user: "otelcol"
+otelcol_group: "otelcol"
+otelcol_config_dir: "/etc/otelcol"
+otelcol_config_path: "/etc/otelcol/config.yaml"
+otelcol_storage_dir: "/var/lib/otelcol/storage"
+otelcol_secrets_dir: "/etc/otelcol-contrib"
+otelcol_secrets_path: "/etc/otelcol-contrib/secrets.env"
+# legacy_el6/legacy_el7(CentOS 6/7, raw 경로)은 root로 실행한다. 그 외(modern)는 비root otelcol + CAP_DAC_READ_SEARCH.
+otelcol_systemd_unit_dir: /etc/systemd/system
+otelcol_sysv_init_dir: /etc/init.d
+# SysV init(CentOS 6 등)에서 컬렉터 자체 stdout/stderr가 쌓이는 파일. legacy_el6은 logrotate(copytruncate)로 회전한다(MON-122).
+otelcol_sysv_log_path: /var/log/otelcol-contrib.log
+otelcol_logrotate_path: /etc/logrotate.d/otelcol-contrib
+otelcol_logrotate_rotate: 4
+# 재시작 생존 확인 튜너블 (MON-119 init 스크립트, MON-216 핸들러). 값의 근거는 여기 한 곳에서만 설명한다.
+# - otelcol_sysv_start_grace(3초): init `start` 뒤 PID 생존을 보기 전 대기. 설정 오류·file_storage 잠금 충돌 같은
+#   기동 직후 종료는 1~2초 안에 일어나므로 3초면 잡히고, 부팅·수동 start가 길어지지 않는다.
+# - otelcol_alive_grace_seconds(5초): 재시작 뒤 MON-216 핸들러가 상태를 읽기 전(그리고 재시도 start 뒤·EL7 activating 재확인 간격)
+#   대기. init의 start 유예(3초)보다 길게 두어 유예 직후에 죽는 경우까지 한 번 더 본다.
+# - otelcol_sysv_stop_timeout(30초): TERM 후 큐 flush·file_storage 잠금 해제를 기다리는 최대 시간(기존 동작 유지).
+#   넘기면 KILL하고 소멸을 최대 10초(고정) 더 확인하며, 그래도 남아 있으면 stop·restart가 실패한다.
+# - otelcol_sysv_pid_path: init 스크립트의 pidfile 위치.
+otelcol_sysv_pid_path: /var/run/otelcol-contrib.pid
+otelcol_sysv_start_grace: 3
+otelcol_sysv_stop_timeout: 30
+otelcol_alive_grace_seconds: 5
+otelcol_run_as_root: "{{ host_agents_is_legacy | default(false) | bool }}"
+
+# OpenObserve 연결 (ADR-0006 §2.7). 우선순위: Extra variables/group_vars > OpenBao inventory/services/openobserve(url·org) > 아래 기본값.
+# 저장소가 공개(PUBLIC)라 내부 도메인을 Git에 두지 않는다 — 평상시에는 OpenBao Service 문서에 넣고, 일회성 재정의만 -e로 준다.
+# o2_endpoint: "https://<openobserve>:5080"   # 끝 슬래시 금지 (exporter는 <endpoint>/api/<org>로 전송)
+o2_endpoint: "{{ (host_agents_services | default({})).openobserve.url | default('', true) }}"
+o2_org: "{{ (host_agents_services | default({})).openobserve.org | default('default', true) }}"
+# 사설 CA 사용 시 호스트상의 CA 파일 경로(tls.ca_file). OpenBao inventory/services/openobserve의 ca_file(선택)
+o2_ca_file: "{{ (host_agents_services | default({})).openobserve.ca_file | default('', true) }}"
+
+# OpenTelemetry Hostmetrics Receiver (ADR-0006 §2.3: 60s)
+otel_hostmetrics_interval: "60s"
+otel_hostmetrics_scrapers:
+  cpu:
+    metrics:
+      system.cpu.utilization: {enabled: true}
+  memory:
+    metrics:
+      system.linux.memory.available: {enabled: true}
+      system.memory.limit: {enabled: true}
+      system.memory.utilization: {enabled: true}
+  disk: {}
+  filesystem:
+    metrics:
+      system.filesystem.utilization: {enabled: true}
+  load: {}
+  network: {}
+  paging:
+    metrics:
+      system.paging.utilization: {enabled: true}
+  processes: {}
+  system: {}
+# legacy_el6(0.119.0)에만 더하는 스크레이퍼 설정. 0.161.0은 system.cpu.logical.count를 기본으로 내므로 요청하지 않는다.
+otel_hostmetrics_scrapers_legacy_el6:
+  cpu:
+    metrics:
+      system.cpu.logical.count: {enabled: true}
+# conntrack 호스트(host_agents_conntrack, Probe가 커널 conntrack 파일을 확인)에만 더하는 network 스크레이퍼 설정.
+otel_hostmetrics_scrapers_conntrack:
+  network:
+    metrics:
+      system.network.conntrack.count: {enabled: true}
+      system.network.conntrack.max: {enabled: true}
+
+# Docker 메트릭은 Asset 문서 agents.otel.docker_metrics: true인 호스트만 (docker_engine의 docker_metrics_enabled와 별개).
+# otelcol 사용자에게 소켓 접근 권한이 필요하다(예: docker 그룹 멤버십은 docker_engine 책임).
+otel_docker_endpoint: "unix:///var/run/docker.sock"
+# 소켓 읽기용: 이 그룹이 존재하고 otel_docker_metrics인 호스트에서만 otelcol 사용자에 추가한다.
+otel_docker_group: "docker"
+
+# 컨테이너 로그(Asset 문서 agents.otel.container_logs: true): docker json-file 드라이버 파일을 filelog/containers가 읽는다.
+otel_container_log_glob: /var/lib/docker/containers/*/*-json.log
+# 한 줄(분할 조각 재결합 후) 최대 크기. 넘으면 recombine이 그 시점에 내보낸다.
+otel_container_max_log_size: 1048576
+# compose 라벨이 없는 컨테이너의 service.name
+otel_container_default_service: container
+# 컨테이너 JSON 로그의 trace context 키 형식(레벨 파싱용 임시 JSON 최상위 키, Spec #253). 형식마다 trace_parser 하나가 만들어진다.
+# trace_flags는 형식에 있을 때만 적는다. funa는 trace_id/span_id/trace_flags, Caddy는 traceID/spanID.
+otel_container_trace_keys:
+  - {trace_id: trace_id, span_id: span_id, trace_flags: trace_flags}
+  - {trace_id: traceID, span_id: spanID}
+# 이전 구현(journald 드라이버)이 배포했던 rsyslog 규칙 파일. 지금은 사용하지 않으며 남아 있으면 지운다(MON-068).
+otel_rsyslog_container_rule_path: /etc/rsyslog.d/00-host-agents-containers.conf
+
+# 컨테이너 앱 텔레메트리(Asset 문서 agents.otel.app_telemetry: true, ADR-0012): 켠 호스트만 OTLP HTTP 수신기(gRPC 없음)를
+# 모든 주소에 바인드하고 traces/metrics 파이프라인을 만든다. 외부 노출은 호스트 방화벽(public 존 기본 거부)이 막는다.
+otel_otlp_bind: "0.0.0.0"
+otel_otlp_http_port: 4318
+# 트레이스는 OpenObserve 스트림 하나로 모은다(View Trace 기본 선택이 흔들리지 않도록). 트레이스 전용 exporter의 stream-name.
+otel_app_traces_stream: app_traces
+# 잡음 규칙(Spec #253 / Ticket-7). /docs 아래는 트레이스와 funa http.server.* 메트릭에서 버린다(OTTL 정규식).
+otel_app_docs_regex: "^/docs(/|$)"
+# funa 관리 경로 접두어("/"로 시작). 비공개 값이라 저장소 기본값은 비워 둔다. 비면 http.server.* 관리 경로 규칙은 렌더링하지 않는다.
+# 값은 Semaphore Environment(-e) 등 비공개 경로로 주입한다.
+otel_app_management_path: ""
+# tail_sampling: decision_wait는 SDK export 지연(약 5초)과 요청 시간을 덮어야 한다. num_traces 초과 시 가장 오래된 트레이스가 버려진다.
+otel_trace_decision_wait: 15s
+otel_trace_num_traces: 20000
+otel_trace_non_sampled_cache_size: 20000
+
+
+# 백업 결과 jsonl (backup 역할의 backup_log_path와 같은 값을 유지한다)
+otel_backup_log_path: /var/log/host-agents/backup.jsonl
+
+# 호스트 상태 점검 jsonl (Spec #322 / Ticket-13, #335): 주기 실행되는 읽기 전용 점검 스크립트가 append하고
+# filelog/host_status_logs가 JSON으로 파싱해 host_status_logs 스트림으로 보낸다. 파일마다 service.name을 단다.
+otel_raid_status_log_path: /var/log/host-agents/raid.jsonl
+otel_time_sync_log_path: /var/log/host-agents/time-sync.jsonl
+otel_host_status_logs:
+  - { path: "{{ otel_raid_status_log_path }}", service: raid }
+  - { path: "{{ otel_time_sync_log_path }}", service: timesync }
+
+# RAID 상태 수집기 (#335, docs/research/hardware-raid-metrics-industry-standard.md).
+# HP Smart Array 도구(ssacli → hpssacli → hpacucli)가 있으면 cron이 5분마다 `ctrl all show config detail`을 읽어
+# 정규화 JSON 줄을 남긴다. 도구는 설치하지 않는다(없으면 tool_status=no_tool). false면 cron을 지워 수집을 멈춘다.
+enable_raid_status: true
+raid_status_script_path: /usr/local/sbin/host-agents-raid-status
+raid_status_cron_path: /etc/cron.d/host-agents-raid-status
+raid_status_logrotate_path: /etc/logrotate.d/host-agents-raid-status
+raid_status_state_dir: /var/lib/host-agents
+raid_status_interval_minutes: 5
+# 도구 호출 1회의 제한 시간(초). HPE는 재구축 중 응답이 늦을 수 있다고 안내한다. 주기(5분) 안에 끝나는 값으로 둔다.
+raid_status_timeout_seconds: 60
+# 하루 약 288회 실행 × 호스트당 수 KB. 매일 회전, 장기 보존은 OpenObserve 쪽이다.
+raid_status_logrotate_rotate: 3
+
+# 시각 동기 수집기 (Spec #322 / Ticket-14, #336).
+# 서버에 이미 있는 chronyc → ntpq → timedatectl 중 처음 답하는 도구를 5분마다 읽어 JSON 한 줄(kind=time_sync)을 남긴다.
+# 시각을 맞추지 않고 아무것도 설치하지 않는다(도구가 없으면 sync_status=no_tool). false면 cron을 지워 수집을 멈춘다.
+enable_time_sync: true
+time_sync_script_path: /usr/local/sbin/host-agents-time-sync
+time_sync_cron_path: /etc/cron.d/host-agents-time-sync
+time_sync_logrotate_path: /etc/logrotate.d/host-agents-time-sync
+time_sync_interval_minutes: 5
+# 도구 호출 1회의 제한 시간(초). 주기(5분) 안에 끝나는 값으로 둔다.
+time_sync_timeout_seconds: 20
+# 하루 약 288줄 × 호스트당 약 300바이트. 매일 회전, 장기 보존은 OpenObserve 쪽이다.
+time_sync_logrotate_rotate: 3
+
+# 로그 exporter 1개당 영속 큐 크기(bytes, 5개 스트림 합계 ≈ 320MiB). 초과 시 filelog가 역압을 받고 원본 파일이 버퍼가 된다.
+otel_log_queue_bytes: 67108864
+# legacy_el6(v0.119.0)은 sizer: bytes가 없어 queue_size가 배치(요청) 개수다. 배치 ≤ 1024건(batch 프로세서) × 평균 1KiB
+# 기준 64개 ≈ 64MiB로 위 bytes 예산과 맞춘다. 큐가 차면 blocking: true로 filelog가 역압을 받는다(ADR-0006 §2.8).
+otel_log_queue_batches_legacy_el6: 64
+
+# OpenTelemetry Collector System Logs to Ingest (ISMS/ISMS-P Baseline)
+# 표준 수집 목록. 이 중 vars의 otel_security_log_paths에 속한 경로는 security_logs 스트림으로 라우팅된다.
+otel_system_logs:
+  - /var/log/messages
+  - /var/log/syslog
+  - /var/log/secure
+  - /var/log/auth.log
+  - /var/log/sudo.log
+  - /var/log/audit/audit.log
+  - /var/log/cron*
+  - /var/log/fail2ban.log
+  - /var/log/dnf.log
+  - /var/log/yum.log
+  - /var/log/dpkg.log
+  - /var/log/firewalld
+  - /var/log/boot.log
+  - /var/log/kern.log
+
+# 리소스 속성 deployment.environment.name (production|staging|development|test). 모든 호스트가 같은 값이라 역할 기본값이다(Spec #511 §3).
+# 값은 playbooks/group_vars/all.yml의 deployment_environment 한 곳이다(Host Audit과 공유).
+host_agents_environment: "{{ deployment_environment }}"
+
+# Legacy node_exporter Cleanup Toggle
+cleanup_legacy_node_exporter: true
+
+
+# 서버 도달성 검사(tcp_check, ADR-0010): 검사하는 쪽 호스트의 otelcol에만 수신기를 붙인다. 여기서는 렌더링 변수만 둔다
+# (대상 목록 해석은 tasks/tcpcheck_targets.yml). 기본은 끔이다.
+# tcp_check는 contrib 0.161.0(modern/legacy_el7 행)에 있다. legacy_el6 행(0.119.0)에는 없다.
+host_agents_o2_health_checker: ""
+# OpenObserve 생존 타이머: 이 호스트에만 5분 주기 확인 타이머를 배포한다. OpenObserve가 죽으면 OpenObserve를 거치지 않고
+# 알림 플랫폼 text/plain webhook(OpenBao secrets/services/alert/notify의 url)으로 직접 P1을 보낸다.
+o2_health_config_dir: /etc/openobserve-health
+o2_health_state_dir: /var/lib/openobserve-health
+o2_health_script_path: /usr/local/sbin/openobserve-health-check
+o2_health_interval: 5min
+# 알림 webhook 인증 헤더 이름. OpenBao alert/notify의 auth_header가 우선하고, 없으면 이 값(인벤토리)을 쓴다. token이 있으면 둘 중 하나는 필수다.
+o2_health_auth_header: ""
+o2_health_renotify_minutes: 60
+otel_tcpcheck_enabled: "{{ host_agents_o2_health_checker | length > 0 and inventory_hostname == host_agents_o2_health_checker }}"
+otel_tcpcheck_interval: "60s"
+# 대상 목록은 검사하는 쪽이 실행 때마다 OpenBao inventory/assets/<ns>/endpoints의 ssh Endpoint(주소·포트)에서 직접 읽어 만든다.
+# 부분 실행(target_hosts)에서도 같은 목록이 나온다. 호스트를 편입·폐기하면 검사하는 쪽에 Host Agents 설정을 다시 반영해야 한다.
+# 검사하는 쪽에서 도달할 수 없는 것이 정상인 서버는 대상에서 빠진다(이름만, 시크릿 아님). 제외 방법 두 가지를 합친다:
+#   - 인벤토리의 `tcpcheck_excluded` 그룹(평상시 방법)
+#   - 변수 host_agents_tcpcheck_excluded(Extra variables 재정의용)
+# 인벤토리 `host_agents_excluded` 그룹(Host Agents 제외 호스트)도 뺀다: 읽지 않는다.
+host_agents_tcpcheck_excluded: []
+otel_tcpcheck_roster: >-
+  {{ groups['servers'] | default([])
+     | difference(host_agents_tcpcheck_excluded | union(groups['tcpcheck_excluded'] | default([])) | union(groups['host_agents_excluded'] | default([])))
+     | sort }}

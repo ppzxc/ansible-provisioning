@@ -1,0 +1,230 @@
+---
+# ==============================================================================
+# Host Agents 백업 — CentOS 6/7 (legacy_el6, legacy_el7), raw 경로 (ADR-0006 §2.4~2.5, §2.9)
+# ==============================================================================
+# main.yml이 먼저 공용 파생값(BAK-010~013: repo, 소스 목록, 제외, 스케줄, 실행 명령)을 만들어 두었다
+# (BAK-201/202가 조건부 경로 존재를 raw로 확인해 같은 모양의 결과를 제공한다). 여기서는 같은 템플릿을
+# 컨트롤러에서 렌더링해 raw 헬퍼로 올린다. 스케줄은 /etc/cron.d, 결과 jsonl 증적은 modern과 동일하다.
+# 바이너리 전달·symlink 교체는 공용 롤 agent_binary(raw_deliver·raw_switch), 파일 전달은 공용 롤 raw_provisioning(upload)이다.
+# 공용 롤 안의 role_path는 그 롤이므로 이 롤의 템플릿 경로는 사실 _backup_role_path로 넘긴다.
+# 태그 분리는 modern과 동일하다(설치·스케줄·repo init = agents_install, 설정 파일 = agents_config).
+# 두 OS의 차이는 버전 행뿐이다: host_agents_version_row가 CentOS 6은 legacy_el6(restic 0.17.3, resticprofile 0.29.1,
+# Go 1.23 빌드), CentOS 7은 default다. 그래서 태스크는 모두 legacy 공용(BAK-2xx)이다.
+- name: Record the backup role path for the controller-side template lookups
+  ansible.builtin.set_fact:
+    _backup_role_path: "{{ role_path }}"
+  tags: [always]
+
+- name: "Deliver restic and resticprofile on CentOS 6/7"
+  when: enable_backup | bool
+  tags: [agents_install, backup]
+  block:
+    - name: "[BAK-209] Deliver pinned restic binary (raw)"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: raw_deliver
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _restic_version: "{{ host_agents_versions[host_agents_version_row].restic }}"
+        _deliver_agent: restic
+        _deliver_binary: restic
+        _deliver_version: "{{ _restic_version }}"
+        _deliver_format: bz2
+        _deliver_smoke_args: version
+        _deliver_url: "https://github.com/restic/restic/releases/download/v{{ _restic_version }}/\
+          restic_{{ _restic_version }}_linux_{{ host_agents_os_arch }}.bz2"
+        _deliver_sha256: "{{ host_agents_checksums.restic[_restic_version][host_agents_os_arch] }}"
+
+    - name: "[BAK-210] Deliver pinned resticprofile binary (raw)"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: raw_deliver
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _rp_version: "{{ host_agents_versions[host_agents_version_row].resticprofile }}"
+        _deliver_agent: resticprofile
+        _deliver_binary: resticprofile
+        _deliver_version: "{{ _rp_version }}"
+        _deliver_format: tar
+        _deliver_smoke_args: version
+        _deliver_url: "https://github.com/creativeprojects/resticprofile/releases/download/v{{ _rp_version }}/\
+          resticprofile_no_self_update_{{ _rp_version }}_linux_{{ host_agents_os_arch }}.tar.gz"
+        _deliver_sha256: "{{ host_agents_checksums.resticprofile[_rp_version][host_agents_os_arch] }}"
+
+- name: "Apply backup configuration on CentOS 6/7"
+  when: enable_backup | bool
+  tags: [agents_config, backup]
+  block:
+    # SQLite 스냅샷(#323): modern BAK-028·029와 같다. 입력이 있는 호스트에서만, sqlite3가 없으면 백업 파일을 쓰기 전에 멈춘다.
+    - name: "[BAK-218] Fail before the backup files are written when sqlite3 is missing on a host that uses backup_sqlite_snapshots (raw, read-only probe)"
+      ansible.builtin.raw: >-
+        command -v sqlite3 >/dev/null 2>&1 || { echo "{{ inventory_hostname }}: backup_sqlite_snapshots가 설정됐지만 sqlite3 명령이 없습니다
+        (SQLite 스냅샷에 필요 — sqlite3 패키지를 설치하거나 입력을 비우세요)" >&2; exit 1; }
+      changed_when: false
+      check_mode: false
+      when: host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
+
+    - name: "[BAK-203] Ensure restic and result directories exist (raw)"
+      ansible.builtin.raw: "{{ item.path | ppzxc.provisioning.raw_dir_cmd(host_agents_owner, host_agents_group, item.mode) }}"
+      loop:
+        - { path: "{{ backup_config_dir }}", mode: '0700' }
+        - { path: "{{ backup_cache_dir }}", mode: '0700' }
+        - { path: "{{ backup_log_dir }}", mode: '0755' }
+        - { path: "{{ backup_state_dir }}", mode: '0755' }
+      loop_control:
+        label: "{{ item.path }}"
+      register: _legacy_backup_dirs
+      changed_when: _legacy_backup_dirs.stdout | default('') | ppzxc.provisioning.raw_changed
+
+    - name: "[BAK-204] Deploy restic credentials env file (raw, 0600, no_log, no diff)"
+      ansible.builtin.import_role:
+        name: ppzxc.provisioning.raw_provisioning
+        tasks_from: upload
+      vars:
+        _raw_dest: "{{ backup_env_path }}"
+        _raw_content: "{{ lookup('ansible.builtin.template', _backup_role_path ~ '/templates/restic.env.j2') }}"
+        _raw_owner: "{{ host_agents_owner }}"
+        _raw_group: "{{ host_agents_group }}"
+        _raw_mode: '0600'
+        _raw_secret: true
+
+    - name: "[BAK-205] Deploy restic repository password file (raw, 0600, no_log, no diff)"
+      ansible.builtin.import_role:
+        name: ppzxc.provisioning.raw_provisioning
+        tasks_from: upload
+      vars:
+        _raw_dest: "{{ backup_password_path }}"
+        _raw_content: "{{ host_agents_secrets.restic_password }}"
+        _raw_owner: "{{ host_agents_owner }}"
+        _raw_group: "{{ host_agents_group }}"
+        _raw_mode: '0600'
+        _raw_secret: true
+
+    - name: "[BAK-206] Deploy the backup result hook (raw, POSIX sh, one JSON line per run)"
+      ansible.builtin.import_role:
+        name: ppzxc.provisioning.raw_provisioning
+        tasks_from: upload
+      vars:
+        _raw_dest: "{{ backup_event_script_path }}"
+        _raw_content: "{{ lookup('ansible.builtin.file', _backup_role_path ~ '/files/host-agents-backup-event.sh', rstrip=false) }}"
+        _raw_owner: "{{ host_agents_owner }}"
+        _raw_group: "{{ host_agents_group }}"
+        _raw_mode: '0755'
+
+    - name: "[BAK-207] Deploy logrotate configuration for backup.jsonl (raw)"
+      ansible.builtin.import_role:
+        name: ppzxc.provisioning.raw_provisioning
+        tasks_from: upload
+      vars:
+        _raw_dest: "{{ backup_logrotate_path }}"
+        _raw_content: "{{ lookup('ansible.builtin.template', _backup_role_path ~ '/templates/host-agents-backup.logrotate.j2') }}"
+        _raw_owner: "{{ host_agents_owner }}"
+        _raw_group: "{{ host_agents_group }}"
+        _raw_mode: '0644'
+
+    - name: "[BAK-219] Deploy the SQLite snapshot script (raw, POSIX sh, run-before hook)"
+      ansible.builtin.import_role:
+        name: ppzxc.provisioning.raw_provisioning
+        tasks_from: upload
+      vars:
+        _raw_dest: "{{ backup_sqlite_snapshot_script_path }}"
+        _raw_content: "{{ lookup('ansible.builtin.file', _backup_role_path ~ '/files/host-agents-sqlite-snapshot.sh', rstrip=false) }}"
+        _raw_owner: "{{ host_agents_owner }}"
+        _raw_group: "{{ host_agents_group }}"
+        _raw_mode: '0755'
+      when: host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
+
+    # 새 resticprofile 바이너리로 렌더링본을 검증한 뒤에만 설정이 교체된다(modern BAK-024와 같은 검증 명령).
+    - name: "[BAK-208] Deploy resticprofile profile (raw, validated with resticprofile show)"
+      ansible.builtin.import_role:
+        name: ppzxc.provisioning.raw_provisioning
+        tasks_from: upload
+      vars:
+        _raw_dest: "{{ backup_profile_path }}"
+        _raw_content: "{{ lookup('ansible.builtin.template', _backup_role_path ~ '/templates/profiles.yaml.j2') }}"
+        _raw_owner: "{{ host_agents_owner }}"
+        _raw_group: "{{ host_agents_group }}"
+        _raw_mode: '0600'
+        _raw_secret: true
+        _raw_validate: >-
+          /bin/sh -c 'cp "$1" "$1.yaml" &&
+          {{ host_agents_install_root }}/resticprofile/{{ host_agents_versions[host_agents_version_row].resticprofile }}/resticprofile
+          -f yaml -c "$1.yaml" -n {{ backup_profile_name }} show >/dev/null; rc=$?; rm -f "$1.yaml"; exit $rc' sh %s
+
+- name: "Enable backup schedule on CentOS 6/7"
+  when: enable_backup | bool
+  tags: [agents_install, backup]
+  block:
+    - name: "[BAK-211] Switch restic install symlink to the delivered version (raw)"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: raw_switch
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _deliver_agent_dir: "{{ host_agents_install_root }}/restic"
+        _deliver_version_dir: "{{ host_agents_install_root }}/restic/{{ host_agents_versions[host_agents_version_row].restic }}"
+        _deliver_new_path: "{{ host_agents_install_root }}/restic/{{ host_agents_versions[host_agents_version_row].restic }}/restic"
+        _deliver_link: "{{ host_agents_bin_dir }}/restic"
+        _deliver_binary: restic
+        _deliver_handler: Refresh backup tooling
+
+    - name: "[BAK-212] Switch resticprofile install symlink to the delivered version (raw)"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: raw_switch
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _deliver_agent_dir: "{{ host_agents_install_root }}/resticprofile"
+        _deliver_version_dir: "{{ host_agents_install_root }}/resticprofile/{{ host_agents_versions[host_agents_version_row].resticprofile }}"
+        _deliver_new_path: "{{ host_agents_install_root }}/resticprofile/{{ host_agents_versions[host_agents_version_row].resticprofile }}/resticprofile"
+        _deliver_link: "{{ host_agents_bin_dir }}/resticprofile"
+        _deliver_binary: resticprofile
+        _deliver_handler: Refresh backup tooling
+
+    - name: "[BAK-213] Deploy backup cron.d schedule (raw)"
+      ansible.builtin.import_role:
+        name: ppzxc.provisioning.raw_provisioning
+        tasks_from: upload
+      vars:
+        _raw_dest: "{{ backup_cron_path }}"
+        _raw_content: "{{ lookup('ansible.builtin.template', _backup_role_path ~ '/templates/host-agents-backup.cron.j2') }}"
+        _raw_owner: "{{ host_agents_owner }}"
+        _raw_group: "{{ host_agents_group }}"
+        _raw_mode: '0644'
+
+    # Deploy 한정(agents_config에 속하지 않음): modern BAK-050~052와 같은 판정(rc/메시지, LC_ALL=C, no_log)을 raw로 수행한다.
+    - name: "[BAK-215] Probe whether the restic repository exists (raw, read-only, restic cat config)"
+      ansible.builtin.raw: >-
+        set -a; . {{ backup_env_path | quote }}; set +a; export LC_ALL=C;
+        {{ host_agents_bin_dir }}/resticprofile -f yaml -c {{ backup_profile_path | quote }} -n {{ backup_profile_name }} cat config
+      register: _backup_repo_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      no_log: true
+      when:
+        - backup_init_enabled | bool
+        - not ansible_check_mode
+
+    - name: "[BAK-216] Fail when the repository probe errors for a reason other than a missing repository"
+      ansible.builtin.assert:
+        that: >-
+          _backup_repo_probe.rc == 0 or _backup_repo_probe.rc == 10 or
+          'Is there a repository at the following location?' in (_backup_repo_probe.stdout ~ _backup_repo_probe.stderr)
+        fail_msg: "{{ inventory_hostname }}: restic repository probe failed (rc={{ _backup_repo_probe.rc }}) — 저장소 부재가 아닌 오류라 init하지 않습니다."
+        quiet: true
+      when: _backup_repo_probe is not skipped
+
+    - name: "[BAK-217] Initialize the restic repository when it does not exist (raw)"
+      ansible.builtin.raw: >-
+        set -a; . {{ backup_env_path | quote }}; set +a;
+        {{ host_agents_bin_dir }}/resticprofile -f yaml -c {{ backup_profile_path | quote }} -n {{ backup_profile_name }} init
+      no_log: true
+      changed_when: true
+      when:
+        - _backup_repo_probe is not skipped
+        - _backup_repo_probe.rc != 0

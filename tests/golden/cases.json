@@ -1,0 +1,92 @@
+{
+  "_comment": "골든 입력(가명). scripts/golden/render_otelcol.py가 infra-automation(IA_PATH)으로 렌더링해 tests/golden/otelcol/<case>/ 에 고정한다. tests/test_otelcol_golden.py가 같은 입력을 이 컬렉션 롤로 렌더링해 바이트 비교한다.",
+  "base": {
+    "inventory_hostname": "host-a",
+    "host_agents_os_type": "linux",
+    "host_agents_os_description": "Rocky Linux 9.3 (Blue Onyx)",
+    "host_agents_os_path": "modern",
+    "host_agents_timezone": "Asia/Seoul",
+    "host_agents_journald": false,
+    "host_agents_conntrack": false,
+    "o2_endpoint": "https://o2.example.com:5080",
+    "o2_org": "default",
+    "o2_ca_file": "",
+    "otel_tcpcheck_enabled": false,
+    "host_agents_secrets": {"ingest_token": "fake-token-0003"},
+    "host_agents_resource_attrs": {
+      "attributes": {
+        "host.name": "host-a",
+        "host.id": "0123456789abcdef0123456789abcdef",
+        "host.ip": "192.0.2.10",
+        "host.arch": "amd64",
+        "os.type": "linux",
+        "os.name": "rocky",
+        "os.version": "9.3",
+        "os.description": "Rocky Linux 9.3 (Blue Onyx)",
+        "deployment.environment.name": "production"
+      },
+      "errors": [],
+      "omitted": []
+    },
+    "host_agents_inputs": {
+      "otel_docker_metrics": false,
+      "otel_container_logs": false,
+      "otel_app_telemetry": false,
+      "otel_logs": [
+        {"path": "/var/log/messages", "stream": "system_logs", "service": "syslog"},
+        {"path": "/var/log/secure", "stream": "security_logs", "service": "auth"},
+        {"path": "/var/log/sudo.log", "stream": "security_logs", "service": "sudo"},
+        {"path": "/var/log/audit/audit.log", "stream": "security_logs", "service": "audit"},
+        {"path": "/var/log/cron*", "stream": "system_logs", "service": "cron"},
+        {"path": "/var/log/fail2ban.log", "stream": "security_logs", "service": "fail2ban"},
+        {"path": "/var/log/dnf.log", "stream": "system_logs", "service": "package-manager"},
+        {"path": "/var/log/yum.log", "stream": "system_logs", "service": "package-manager"},
+        {"path": "/var/log/dpkg.log", "stream": "system_logs", "service": "package-manager"},
+        {"path": "/var/log/firewalld", "stream": "security_logs", "service": "firewalld"},
+        {"path": "/var/log/boot.log", "stream": "system_logs", "service": "boot"},
+        {"path": "/var/log/kern.log", "stream": "system_logs", "service": "kernel"},
+        {"path": "/var/log/app/*.log", "stream": "app_logs", "service": "app"}
+      ]
+    }
+  },
+  "cases": {
+    "modern_standard": {},
+    "modern_journald_conntrack_ca": {
+      "host_agents_journald": true,
+      "host_agents_conntrack": true,
+      "o2_ca_file": "/etc/pki/tls/certs/example-ca.pem",
+      "host_agents_inputs": {
+        "otel_docker_metrics": false,
+        "otel_logs": [
+          {"path": "/var/log/secure", "stream": "security_logs", "service": "auth"},
+          {"path": "/var/log/messages", "stream": "system_logs", "service": "syslog"}
+        ]
+      }
+    },
+    "modern_container_app_docker_tcpcheck": {
+      "otel_tcpcheck_enabled": true,
+      "otel_tcpcheck_targets": ["192.0.2.11:22", "192.0.2.12:22"],
+      "otel_app_management_path": "/admin-example",
+      "host_agents_inputs": {
+        "otel_docker_metrics": true,
+        "otel_container_logs": true,
+        "otel_app_telemetry": true,
+        "otel_logs": [
+          {"path": "/var/log/secure", "stream": "security_logs", "service": "auth"},
+          {"path": "/var/log/app/*.log", "stream": "app_logs", "service": "app"}
+        ]
+      }
+    },
+    "legacy_el6": {
+      "host_agents_os_path": "legacy_el6",
+      "host_agents_os_description": "CentOS release 6.10 (Final)",
+      "host_agents_inputs": {
+        "otel_docker_metrics": false,
+        "otel_logs": [
+          {"path": "/var/log/messages", "stream": "system_logs", "service": "syslog"},
+          {"path": "/var/log/secure", "stream": "security_logs", "service": "auth"}
+        ]
+      }
+    }
+  }
+}

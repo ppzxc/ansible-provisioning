@@ -1,0 +1,382 @@
+# Ansible managed — ISMS 수집 표준 (ADR-0006 §2.3, §2.7, ADR-0008). 시크릿은 포함하지 않으며 ${env:…}로 secrets.env를 참조한다.
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/storage
+    compaction:
+      on_rebound: true
+      directory: /var/lib/otelcol/storage
+      rebound_needed_threshold_mib: 100
+      rebound_trigger_threshold_mib: 10
+
+receivers:
+  filelog/security_logs:
+    include:
+      - "/var/log/secure"
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    attributes:
+      log_type: security_logs
+    # service.name은 파일 그룹별로 붙인다. 수신기 ID(filelog/<stream>)는 file_storage 체크포인트 키라 바꾸지 않고,
+    # 본문은 건드리지 않는다(원문 유지). 글롭은 host_agents_glob_regex가 정규식으로 옮긴다.
+    operators:
+      - type: add
+        field: resource["service.name"]
+        value: "auth"
+        if: "attributes[\"log.file.path\"] matches \"^/var/log/secure$\""
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: "(attributes[\"log.file.path\"] matches \"^/var/log/secure$\")"
+        regex: '^(?P<ts>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s\d{2}:\d{2}:\d{2})\s(?P<hostname>\S+)\s(?P<process_name>[^\s:\[]+)(?:\[(?P<process_pid>\d+)\])?:\s?(?P<message>.*)$'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%b %e %H:%M:%S'
+          location: "Asia/Seoul"
+      - type: move
+        from: attributes.process_name
+        to: attributes["process.executable.name"]
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/secure$\") and attributes[\"message\"] != nil)"
+      - type: move
+        from: attributes.process_pid
+        to: attributes["process.pid"]
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/secure$\") and attributes[\"message\"] != nil) and attributes[\"process_pid\"] != \"\""
+      - type: remove
+        field: attributes.process_pid
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/secure$\") and attributes[\"message\"] != nil) and attributes[\"process_pid\"] == \"\""
+      - type: remove
+        field: attributes.hostname
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/secure$\") and attributes[\"message\"] != nil)"
+      - type: remove
+        field: attributes.ts
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/secure$\") and attributes[\"message\"] != nil)"
+      - type: add
+        field: attributes["log.parse_error"]
+        value: true
+        if: "(attributes[\"log.file.path\"] matches \"^/var/log/secure$\") and attributes[\"message\"] == nil"
+      - type: add
+        field: attributes["log.parse_error"]
+        value: false
+        if: "(attributes[\"log.file.path\"] matches \"^/var/log/secure$\") and attributes[\"message\"] != nil"
+    retry_on_failure:
+      enabled: true
+  filelog/system_logs:
+    include:
+      - "/var/log/messages"
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    attributes:
+      log_type: system_logs
+    # service.name은 파일 그룹별로 붙인다. 수신기 ID(filelog/<stream>)는 file_storage 체크포인트 키라 바꾸지 않고,
+    # 본문은 건드리지 않는다(원문 유지). 글롭은 host_agents_glob_regex가 정규식으로 옮긴다.
+    operators:
+      - type: add
+        field: resource["service.name"]
+        value: "syslog"
+        if: "attributes[\"log.file.path\"] matches \"^/var/log/messages$\""
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: "(attributes[\"log.file.path\"] matches \"^/var/log/messages$\")"
+        regex: '^(?P<ts>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s\d{2}:\d{2}:\d{2})\s(?P<hostname>\S+)\s(?P<process_name>[^\s:\[]+)(?:\[(?P<process_pid>\d+)\])?:\s?(?P<message>.*)$'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%b %e %H:%M:%S'
+          location: "Asia/Seoul"
+      - type: move
+        from: attributes.process_name
+        to: attributes["process.executable.name"]
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/messages$\") and attributes[\"message\"] != nil)"
+      - type: move
+        from: attributes.process_pid
+        to: attributes["process.pid"]
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/messages$\") and attributes[\"message\"] != nil) and attributes[\"process_pid\"] != \"\""
+      - type: remove
+        field: attributes.process_pid
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/messages$\") and attributes[\"message\"] != nil) and attributes[\"process_pid\"] == \"\""
+      - type: remove
+        field: attributes.hostname
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/messages$\") and attributes[\"message\"] != nil)"
+      - type: remove
+        field: attributes.ts
+        if: "((attributes[\"log.file.path\"] matches \"^/var/log/messages$\") and attributes[\"message\"] != nil)"
+      - type: add
+        field: attributes["log.parse_error"]
+        value: true
+        if: "(attributes[\"log.file.path\"] matches \"^/var/log/messages$\") and attributes[\"message\"] == nil"
+      - type: add
+        field: attributes["log.parse_error"]
+        value: false
+        if: "(attributes[\"log.file.path\"] matches \"^/var/log/messages$\") and attributes[\"message\"] != nil"
+    retry_on_failure:
+      enabled: true
+  # 백업 결과 jsonl (backup 역할의 run-finally 훅이 append). 본문(원문 JSON)은 유지하고 필드를 attributes로 파싱한다.
+  filelog/backup_logs:
+    include:
+      - "/var/log/host-agents/backup.jsonl"
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    attributes:
+      log_type: backup_logs
+    operators:
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: gotime
+          layout: '2006-01-02T15:04:05Z07:00'
+      - type: add
+        field: resource["service.name"]
+        value: "backup"
+    retry_on_failure:
+      enabled: true
+  # 호스트 상태 점검 jsonl(RAID 상태 등, #335). 백업과 같이 본문(원문 JSON)은 유지하고 필드를 attributes로 파싱한다.
+  filelog/host_status_logs:
+    include:
+      - "/var/log/host-agents/raid.jsonl"
+      - "/var/log/host-agents/time-sync.jsonl"
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    attributes:
+      log_type: host_status_logs
+    operators:
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: gotime
+          layout: '2006-01-02T15:04:05Z07:00'
+      - type: add
+        field: resource["service.name"]
+        value: "raid"
+        if: "attributes[\"log.file.path\"] == \"/var/log/host-agents/raid.jsonl\""
+      - type: add
+        field: resource["service.name"]
+        value: "timesync"
+        if: "attributes[\"log.file.path\"] == \"/var/log/host-agents/time-sync.jsonl\""
+    retry_on_failure:
+      enabled: true
+  hostmetrics:
+    collection_interval: 60s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.logical.count:
+            enabled: true
+          system.cpu.utilization:
+            enabled: true
+      disk: {}
+      filesystem:
+        metrics:
+          system.filesystem.utilization:
+            enabled: true
+      load: {}
+      memory:
+        metrics:
+          system.linux.memory.available:
+            enabled: true
+          system.memory.limit:
+            enabled: true
+          system.memory.utilization:
+            enabled: true
+      network: {}
+      paging:
+        metrics:
+          system.paging.utilization:
+            enabled: true
+      processes: {}
+      system: {}
+
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+  batch:
+    send_batch_size: 1024
+    timeout: 1s
+  # 호스트 단위 리소스 속성(ADR-0006 §2.3). 값은 MON-036이 검증·조립한다(host.id/host.ip는 없으면 생략).
+  resource/host:
+    attributes:
+      - key: deployment.environment.name
+        value: "production"
+        action: upsert
+      - key: host.arch
+        value: "amd64"
+        action: upsert
+      - key: host.id
+        value: "0123456789abcdef0123456789abcdef"
+        action: upsert
+      - key: host.ip
+        value: "192.0.2.10"
+        action: upsert
+      - key: host.name
+        value: "host-a"
+        action: upsert
+      - key: os.description
+        value: "Rocky Linux 9.3 (Blue Onyx)"
+        action: upsert
+      - key: os.name
+        value: "rocky"
+        action: upsert
+      - key: os.type
+        value: "linux"
+        action: upsert
+      - key: os.version
+        value: "9.3"
+        action: upsert
+  # 메트릭 service.name: hostmetrics와 docker_stats를 구분한다. OTLP로 들어온 앱 메트릭의 service.name은 건드리지 않는다.
+  resource/hostmetrics:
+    attributes:
+      - key: service.name
+        value: "host-metrics"
+        action: upsert
+  resource/docker:
+    attributes:
+      - key: service.name
+        value: "docker"
+        action: upsert
+
+connectors:
+  routing/logs:
+    default_pipelines: [logs/app_logs]
+    table:
+      - context: log
+        condition: attributes["log_type"] == "security_logs"
+        pipelines: [logs/security_logs]
+      - context: log
+        condition: attributes["log_type"] == "system_logs"
+        pipelines: [logs/system_logs]
+      - context: log
+        condition: attributes["log_type"] == "backup_logs"
+        pipelines: [logs/backup_logs]
+      - context: log
+        condition: attributes["log_type"] == "host_status_logs"
+        pipelines: [logs/host_status_logs]
+
+exporters:
+  # 로그: 소형 영속 bytes 큐 + block_on_overflow + 무한 재시도. 큐가 차면 filelog가 멈추고 원본 파일이 버퍼가 된다.
+  otlphttp/security_logs:
+    endpoint: "https://o2.example.com:5080/api/default"
+    headers:
+      Authorization: "Basic ${env:O2_BASIC_AUTH}"
+      stream-name: security_logs
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      # v0.119.0(legacy_el6): bytes 큐와 신규 역압 키 미지원 → 배치 개수 큐 + 구 이름 blocking (validate로 확인, ADR-0006 §2.8)
+      queue_size: 64
+      blocking: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+  # 로그: 소형 영속 bytes 큐 + block_on_overflow + 무한 재시도. 큐가 차면 filelog가 멈추고 원본 파일이 버퍼가 된다.
+  otlphttp/system_logs:
+    endpoint: "https://o2.example.com:5080/api/default"
+    headers:
+      Authorization: "Basic ${env:O2_BASIC_AUTH}"
+      stream-name: system_logs
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      # v0.119.0(legacy_el6): bytes 큐와 신규 역압 키 미지원 → 배치 개수 큐 + 구 이름 blocking (validate로 확인, ADR-0006 §2.8)
+      queue_size: 64
+      blocking: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+  # 로그: 소형 영속 bytes 큐 + block_on_overflow + 무한 재시도. 큐가 차면 filelog가 멈추고 원본 파일이 버퍼가 된다.
+  otlphttp/app_logs:
+    endpoint: "https://o2.example.com:5080/api/default"
+    headers:
+      Authorization: "Basic ${env:O2_BASIC_AUTH}"
+      stream-name: app_logs
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      # v0.119.0(legacy_el6): bytes 큐와 신규 역압 키 미지원 → 배치 개수 큐 + 구 이름 blocking (validate로 확인, ADR-0006 §2.8)
+      queue_size: 64
+      blocking: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+  # 로그: 소형 영속 bytes 큐 + block_on_overflow + 무한 재시도. 큐가 차면 filelog가 멈추고 원본 파일이 버퍼가 된다.
+  otlphttp/backup_logs:
+    endpoint: "https://o2.example.com:5080/api/default"
+    headers:
+      Authorization: "Basic ${env:O2_BASIC_AUTH}"
+      stream-name: backup_logs
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      # v0.119.0(legacy_el6): bytes 큐와 신규 역압 키 미지원 → 배치 개수 큐 + 구 이름 blocking (validate로 확인, ADR-0006 §2.8)
+      queue_size: 64
+      blocking: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+  # 로그: 소형 영속 bytes 큐 + block_on_overflow + 무한 재시도. 큐가 차면 filelog가 멈추고 원본 파일이 버퍼가 된다.
+  otlphttp/host_status_logs:
+    endpoint: "https://o2.example.com:5080/api/default"
+    headers:
+      Authorization: "Basic ${env:O2_BASIC_AUTH}"
+      stream-name: host_status_logs
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      # v0.119.0(legacy_el6): bytes 큐와 신규 역압 키 미지원 → 배치 개수 큐 + 구 이름 blocking (validate로 확인, ADR-0006 §2.8)
+      queue_size: 64
+      blocking: true
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+  # 메트릭: 로그와 분리된 메모리 큐, 역압 없이 폐기 가능.
+  otlphttp/metrics:
+    endpoint: "https://o2.example.com:5080/api/default"
+    headers:
+      Authorization: "Basic ${env:O2_BASIC_AUTH}"
+    sending_queue:
+      enabled: true
+      blocking: false
+
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs/in:
+      receivers: [filelog/security_logs, filelog/system_logs, filelog/backup_logs, filelog/host_status_logs, ]
+      processors: [memory_limiter, resource/host]
+      exporters: [routing/logs]
+    logs/security_logs:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlphttp/security_logs]
+    logs/system_logs:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlphttp/system_logs]
+    logs/app_logs:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlphttp/app_logs]
+    logs/backup_logs:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlphttp/backup_logs]
+    logs/host_status_logs:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlphttp/host_status_logs]
+    metrics/host:
+      receivers: [hostmetrics]
+      processors: [memory_limiter, resource/host, resource/hostmetrics, batch]
+      exporters: [otlphttp/metrics]

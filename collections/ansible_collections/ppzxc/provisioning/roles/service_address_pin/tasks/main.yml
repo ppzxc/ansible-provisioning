@@ -1,0 +1,22 @@
+---
+# Service Address Pin: hosts 파일에 고유 마커 블록 하나. 이 롤은 monitoring 롤이 입력을 해석한 직후(host_agents_services가 있다)
+# otelcol·restic 설정보다 먼저 돈다. 설치·설정 재적용·백업만 모두의 대상이라 세 태그에 속한다.
+- name: "[PIN-010] Assert the pins name Service URL hosts and carry IP literals before any change"
+  ansible.builtin.assert:
+    that: _pin_errors | length == 0
+    fail_msg: "{{ inventory_hostname }}: Service Address Pin 선언 검증 실패 — {{ _pin_errors | join('; ') }}"
+    quiet: true
+  vars:
+    _pin_errors: "{{ host_agents_service_address_pins | ppzxc.provisioning.service_address_pin_errors(host_agents_services) }}"
+  tags: [agents_install, agents_config, backup]
+
+# 이후는 OS 경로별 적용: modern은 모듈, CentOS 6/7(host_agents_is_legacy)은 공용 raw 헬퍼(PIN-020~). 태그는 import 줄에서 파일의 모든 태스크가 물려받는다.
+- name: Apply the pin with modules
+  ansible.builtin.import_tasks: modern.yml
+  when: not (host_agents_is_legacy | default(false) | bool)
+  tags: [agents_install, agents_config, backup]
+
+- name: Apply the pin with raw helpers
+  ansible.builtin.import_tasks: raw.yml
+  when: host_agents_is_legacy | default(false) | bool
+  tags: [agents_install, agents_config, backup]

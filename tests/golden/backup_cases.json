@@ -1,0 +1,29 @@
+{
+  "_comment": "백업 골든 입력(가명). scripts/golden/render_backup.py가 infra-automation(IA_PATH)으로 렌더링해 tests/golden/backup/<case>/ 에 고정한다. 파생 사실(backup_sources 등)은 롤이 계산하는 값이라 여기서 직접 준다.",
+  "base": {
+    "inventory_hostname": "host-a",
+    "backup_restic_binary": "/opt/host-agents/restic/0.19.1/restic",
+    "backup_repository": "s3:https://rustfs.example.com:9000/backup-prod-host-a",
+    "backup_sources": ["/etc", "/var/spool/cron", "/usr/local/bin", "/usr/local/etc", "/usr/local/sbin", "/opt/services"],
+    "backup_excludes": ["/home/*/.cache", "**/node_modules", "*.tmp", "*.swp", "/etc/restic/password", "/data/tmp"],
+    "backup_schedule_hour": 2,
+    "backup_schedule_minute": 7,
+    "backup_run_command": "/usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default unlock; /usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default backup",
+    "rustfs_ca_file": "/etc/pki/example-ca.pem",
+    "rustfs_region": "us-east-1",
+    "host_agents_inputs": {"backup_pre_hooks": ["pg_dump -f /var/backups/db.sql appdb"]},
+    "host_agents_secrets": {"rustfs_access_key": "example-access-key", "rustfs_secret_key": "example-secret-key", "restic_password": "example-restic-password"}
+  },
+  "cases": {
+    "modern_standard": {},
+    "modern_sqlite_no_ca": {
+      "rustfs_ca_file": "",
+      "rustfs_region": "",
+      "backup_sources": ["/etc", "/var/backups/host-agents-sqlite"],
+      "host_agents_inputs": {
+        "backup_pre_hooks": [],
+        "backup_sqlite_snapshots": ["/srv/app one/data.db", "/var/lib/app/state.sqlite3"]
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# 문서 경로 패턴 -> 스키마 대응표(infra-automation schemas/openbao/index.yml에서 Host Agents가 읽는 것만 옮겼다).
+# 스키마의 원본은 infra-automation이다. 새 입력 키는 거기서 먼저 바꾼다.
+# 패턴은 `<마운트>/<문서 경로>`이고 `+`는 경로 한 마디(`/`를 넘지 않는다)에 맞는다. 문서 하나는 패턴 하나에만 맞아야 한다.
+"inventory/assets/+": inventory/asset.schema.json
+"inventory/assets/+/endpoints": inventory/endpoints.schema.json
+"inventory/services/openobserve": inventory/service_openobserve.schema.json
+"inventory/services/rustfs": inventory/service_rustfs.schema.json
+"secrets/assets/+/credentials/+": secrets/credential.schema.json
+"secrets/assets/+/agents": secrets/agents.schema.json
+"secrets/automation/ssh": secrets/automation_ssh.schema.json
+"secrets/services/openobserve/ingest": secrets/services/basic_auth.schema.json
+"secrets/services/alert/notify": secrets/services/alert_notify.schema.json

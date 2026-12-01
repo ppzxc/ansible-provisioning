@@ -1,0 +1,264 @@
+---
+# ==============================================================================
+# OpenBao Connection Resolution Reusable Playbook
+# ==============================================================================
+# 역할:
+#   1. 공용 읽기 지점(lookup openbao_doc)으로 OpenBao 토큰을 플레이당 한 번 받는다
+#   2. Asset 문서와 Endpoint·Credential에서 접속 주소·계정·승격·경유(via)를 해석한다
+#   3. 키 로그인에 쓸 개인키를 임시 파일로 쓰고(passphrase 해제) 관리 계정으로 접속을 시험(Probe)한다
+#   4. 접속 실패 시 access.bootstrap_credential 로 최초 접속(부트스트랩) 모드로 전환한다
+#
+# 입력:
+#   connection_endpoint_preference  Endpoint 이름 선호 순서 목록(기본 [ssh]). 첫 번째로 등록된 것만 쓴다.
+#   connection_requires_access      true면 Asset 문서에 access 절이 없을 때 실패한다(프로비저닝 대상).
+#   connection_hosts                대상 호스트 패턴(필수, 호출하는 playbook이 넘긴다).
+#
+# 네임스페이스·마운트·인증은 collection의 plugins/module_utils/openbao_reader.py 한 곳에서만 정한다. 이 파일에는 경로 접두사가 없다.
+# Host Agents는 계정 목록(accounts)과 삭제 계정을 쓰지 않는다: Operator 공개키 문서를 읽지 않는다.
+# ==============================================================================
+
+- name: Controller Pre-flight & Dynamic OpenBao Credential Resolution
+  hosts: "{{ connection_hosts | default('all:!all') }}"
+  gather_facts: false
+  connection: local
+  become: false
+
+  vars:
+    _connection_preference: "{{ connection_endpoint_preference | default(['ssh']) }}"
+
+  tasks:
+    - name: Ensure controller fact cache directory exists
+      ansible.builtin.file:
+        path: /tmp/ansible_fact_cache
+        state: directory
+        mode: '0700'
+      run_once: true
+
+    - name: Discover stale controller fact cache entries to purge
+      ansible.builtin.find:
+        paths: /tmp/ansible_fact_cache
+        file_type: any
+        hidden: true
+      register: _stale_fact_cache_entries
+      run_once: true
+
+    - name: Purge stale controller fact cache entries to prevent poisoned cache reuse
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _stale_fact_cache_entries.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      run_once: true
+
+    # 앞 실행이 중간에 실패해 cleanup_connection이 돌지 못한 임시 개인키(복호화됨)를 지운다. 토큰 최대 수명(2시간)보다 오래된 것만이라 지금 도는
+    # 다른 실행의 키는 건드리지 않는다.
+    - name: Find stale temporary SSH key files left by failed earlier runs
+      ansible.builtin.find:
+        paths: "{{ lookup('ansible.builtin.env', 'TMPDIR') | default('/tmp', true) }}"
+        patterns: ['*_bao_admin_key', '*_bao_boot_key', '*_bao_hop_key', '*_bao_*_key.askpass']
+        file_type: file
+        age: 12h
+      register: _stale_key_files
+      check_mode: false
+      run_once: true
+
+    - name: Remove stale temporary SSH key files
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ _stale_key_files.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+      check_mode: false
+      run_once: true
+
+    - name: Clear cached in-memory facts for target hosts
+      ansible.builtin.meta: clear_facts
+
+    # 플레이당 한 번만 로그인한다. 호스트마다 AppRole 로그인을 하지 않도록 토큰을 변수로 넘긴다.
+    - name: Acquire the OpenBao client token once for the whole play
+      ansible.builtin.set_fact:
+        _vault_token: "{{ lookup('ppzxc.provisioning.openbao_doc', '@token') }}"
+      run_once: true
+      check_mode: false
+      no_log: true
+
+    # 호스트당 해석은 한 번이다: Asset 문서, 관리·부트스트랩 연결, 관리 계정 공개키를 lookup 한 번(같은 읽기 객체)에서 만든다.
+    # 같은 문서(Endpoint, Credential, Automation Identity 키)를 여러 번 HTTP로 읽지 않는다. 결과에 비밀이 있어 no_log지만 실패 사유
+    # (문서 경로와 HTTP 상태)는 읽기 지점이 따로 표시한다(plugins/module_utils/openbao_reader.py). access 절 누락은 프로비저닝 대상(connection_requires_access)이면
+    # 연결을 해석하기 전에 [ACCESS-MISSING]으로 실패한다.
+    - name: Resolve the Asset document, admin and bootstrap connections in one pass
+      ansible.builtin.set_fact:
+        _host_res: >-
+          {{ lookup('ppzxc.provisioning.openbao_host_connection', inventory_hostname,
+                    preference=_connection_preference,
+                    requires_access=(connection_requires_access | default(false) | bool)) }}
+      check_mode: false
+      no_log: true
+
+    # 묶음은 한 태스크에서 모두 풀고 같은 태스크에서 비운다: _admin_conn·_boot_conn이 비밀의 사본이므로 호스트 변수에 같은 비밀의 사본이 하나만 남고,
+    # 중간 태스크가 실패해도 묶음이 남지 않는다. 요약(_admin_summary·_boot_summary)은 비밀이 없어 뒤 태스크와 보고가 이것만 쓴다.
+    - name: Take apart the resolution bundle (Asset document, access names, connections, secret-free summaries) and drop it
+      ansible.builtin.set_fact:
+        _asset_doc: "{{ _host_res.asset }}"
+        _access: "{{ _host_res.asset.access | default({}, true) }}"
+        _admin_credential: "{{ _host_res.admin_credential }}"
+        _bootstrap_credential: "{{ _host_res.bootstrap_credential }}"
+        _admin_summary: "{{ _host_res.admin | ppzxc.provisioning.openbao_connection_summary }}"
+        _boot_summary: "{{ (_host_res.bootstrap | ppzxc.provisioning.openbao_connection_summary) if _host_res.bootstrap | length > 0 else {} }}"
+        _admin_conn: "{{ _host_res.admin }}"
+        _boot_conn: "{{ _host_res.bootstrap }}"
+        _host_res: {}
+      no_log: true
+
+    - name: Refuse via hops that are not key logins
+      ansible.builtin.assert:
+        that:
+          - _admin_summary.via | rejectattr('login_mode', 'in', ['identity', 'key']) | list | length == 0
+        fail_msg: >-
+          [VIA-HOP-LOGIN] '{{ inventory_hostname }}'의 경유지 중 키 로그인이 아닌 것이 있습니다
+          ({{ _admin_summary.via | rejectattr('login_mode', 'in', ['identity', 'key']) | map(attribute='asset') | list }}).
+          경유지는 identity 또는 ssh_key Credential만 지원합니다(비밀번호는 명령행에 남기지 않기 위해 거부).
+        quiet: true
+
+    - name: Apply the selected Endpoint to host facts
+      ansible.builtin.set_fact:
+        ansible_host: "{{ _admin_conn.address }}"
+        ansible_port: "{{ _admin_conn.port | int }}"
+        # 관리 IP(`ip`, Host Agents의 host.ip 출처): 인벤토리 ip가 있으면 그 값, 없으면 선택된 Endpoint 주소.
+        ip: "{{ ip if (ip is defined and (ip | string | trim | length) > 0) else _admin_conn.address }}"
+
+    # 임시 개인키를 만든 뒤의 모든 단계(키 준비, ProxyCommand, 프로브, 접속 변수 설정)는 한 블록이다. 어느 단계가 실패해도 이 호스트가 만든 임시 키를 모두
+    # 지우고 실패를 다시 올린다(실패한 호스트에게는 cleanup_connection 플레이가 돌지 않는다).
+    - name: Stage the temporary keys, probe the connection and publish the connection facts
+      block:
+        # 임시 키 파일 만들기·쓰기·암호문 제거는 stage_ssh_key.yml 한 곳이다(관리·부트스트랩·경유지가 같은 단계를 쓴다).
+        - name: Stage the admin SSH private key as a temporary file
+          ansible.builtin.include_tasks: stage_ssh_key.yml
+          vars:
+            _sk_suffix: _bao_admin_key
+            _sk_key: "{{ _admin_conn.login.private_key | default('') }}"
+            _sk_passphrase: "{{ _admin_conn.login.passphrase | default('') }}"
+            _sk_record: _admin_key_tempfile
+
+        - name: Stage the bootstrap SSH private key as a temporary file
+          ansible.builtin.include_tasks: stage_ssh_key.yml
+          vars:
+            _sk_suffix: _bao_boot_key
+            _sk_key: "{{ _boot_conn.login.private_key | default('') }}"
+            _sk_passphrase: "{{ _boot_conn.login.passphrase | default('') }}"
+            _sk_record: _boot_key_tempfile
+
+        # 경유(via) 체인: 경유지마다 자기 Endpoint의 기본 Credential·identity로 로그인한다. 키 로그인 경유지만 지원한다.
+        # 경로 목록(_hop_key_paths)은 경유 순서와 맞춘다(키가 없는 경유지는 '').
+        - name: Start the via hop temporary key path list
+          ansible.builtin.set_fact:
+            _hop_key_paths: []
+
+        - name: Stage the via hop SSH private keys as temporary files
+          ansible.builtin.include_tasks: stage_ssh_key.yml
+          loop: "{{ _admin_conn.via }}"
+          loop_control:
+            loop_var: _hop
+            label: "{{ _hop.asset }}/{{ _hop.endpoint }}"
+          vars:
+            _sk_suffix: _bao_hop_key
+            _sk_key: "{{ _hop.login.private_key | default('') }}"
+            _sk_passphrase: "{{ _hop.login.passphrase | default('') }}"
+            _sk_append_to: _hop_key_paths
+
+        # ProxyCommand는 여기서 한 번만 만든다. 프로브(argv)와 Ansible 접속 인자(ansible_ssh_common_args)가 같은 값에서 나온다.
+        - name: Build the ssh ProxyCommand for the via chain
+          ansible.builtin.set_fact:
+            _ssh_proxy_command: >-
+              {{ (_admin_conn.via | ppzxc.provisioning.openbao_ssh_proxy_command(_hop_key_paths, _admin_conn.address, _admin_conn.port))
+              if (_admin_conn.via | length > 0) else '' }}
+          no_log: true
+
+        - name: Derive the ansible_ssh_common_args from that ProxyCommand
+          ansible.builtin.set_fact:
+            _ssh_common_args: "{{ ('-o ' ~ (('ProxyCommand=' ~ _ssh_proxy_command) | quote)) if (_ssh_proxy_command | length > 0) else '' }}"
+          no_log: true
+
+        - name: Probe SSH connection using primary admin user credentials
+          ansible.builtin.command:
+            argv: >-
+              {{ ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'StrictHostKeyChecking=no',
+                  '-o', 'UserKnownHostsFile=/dev/null', '-o', 'IdentitiesOnly=yes', '-p', ansible_port | string,
+                  '-i', _admin_key_tempfile.path]
+                 + (['-o', 'ProxyCommand=' ~ _ssh_proxy_command] if (_ssh_proxy_command | length > 0) else [])
+                 + [_admin_conn.login.username ~ '@' ~ ansible_host, 'echo OK'] }}
+          register: _admin_ssh_probe
+          changed_when: false
+          failed_when: false
+          check_mode: false
+          when:
+            - _admin_key_tempfile is defined
+            - _admin_key_tempfile.path is defined
+            - (_admin_conn.login.private_key | default('')) | length > 0
+
+        - name: Set connection mode facts based on admin SSH probe result
+          ansible.builtin.set_fact:
+            _is_already_provisioned: "{{ (_admin_ssh_probe.rc == 0) if (_admin_ssh_probe is defined and _admin_ssh_probe.rc is defined) else false }}"
+
+        # 관리 계정으로 접속되면 그 연결을, 아니면 부트스트랩 Credential(access.bootstrap_credential)의 연결을 쓴다.
+        # 부트스트랩 Credential이 없는 Asset(프로비저닝 대상이 아님)은 선택된 Endpoint의 기본 연결을 그대로 쓴다.
+        - name: Select the active connection (admin when provisioned, else bootstrap)
+          ansible.builtin.set_fact:
+            _active_conn: "{{ _admin_conn if ((_is_already_provisioned | bool) or (_boot_conn | length == 0)) else _boot_conn }}"
+            _active_key_path: >-
+              {{ (_admin_key_tempfile.path | default(''))
+              if ((_is_already_provisioned | bool) or (_boot_conn | length == 0)) else (_boot_key_tempfile.path | default('')) }}
+          no_log: true
+
+        - name: Configure connection parameters from the active connection
+          ansible.builtin.set_fact:
+            ansible_user: "{{ _active_conn.login.username | default(omit) }}"
+            ansible_password: "{{ _active_conn.login.password | default(omit) }}"
+            ansible_ssh_private_key_file: "{{ _active_key_path if (_active_key_path | length > 0) else omit }}"
+            ansible_become_method: "{{ _active_conn.become.method | default(omit, true) }}"
+            ansible_become_password: "{{ _active_conn.become.password | default(omit, true) }}"
+            # 원격 Python: 기본 /usr/bin/python3, Asset 문서 access.python_interpreter(선택)가 있으면 그 값(venv·semaphore·임시 경로는 거부).
+            ansible_python_interpreter: "{{ _access.python_interpreter | default('', true) | ppzxc.provisioning.openbao_python_interpreter }}"
+          no_log: true
+
+        - name: Configure the ssh ProxyCommand for the via chain
+          ansible.builtin.set_fact:
+            ansible_ssh_common_args: "{{ _ssh_common_args }}"
+          no_log: true
+          when: _ssh_common_args | length > 0
+
+        - name: Publish the secret-free connection summary
+          ansible.builtin.set_fact:
+            _connection: "{{ _admin_summary if ((_is_already_provisioned | bool) or (_boot_summary | length == 0)) else _boot_summary }}"
+
+        - name: Connection decision summary
+          ansible.builtin.debug:
+            msg:
+              "대상 호스트": "{{ inventory_hostname }} ({{ _connection.endpoint }}: {{ _connection.address }}:{{ _connection.port }})"
+              "경유": "{{ _connection.via | map(attribute='asset') | join(' -> ') | default('없음', true) }}"
+              "프로비저닝 상태": "{{ '기존 배포 완료됨 (Already Provisioned)' if _is_already_provisioned else '신규 호스트 (부트스트랩 모드 실행)' }}"
+              "원격 접속 계정": "{{ _connection.username | default('') }} ({{ _connection.login_mode }})"
+              "승격": "{{ _connection.become_method | default('없음', true) }}"
+              "비밀번호 접속 예외": "{{ _connection.password_auth_exception }}"
+
+      rescue:
+        - name: Remove every temporary key this host staged before the failure
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: >-
+            {{ ([_admin_key_tempfile.path | default('')] if _admin_key_tempfile is defined else [])
+            + ([_boot_key_tempfile.path | default('')] if _boot_key_tempfile is defined else [])
+            + (_hop_key_paths | default([])) }}
+          loop_control:
+            label: "{{ item | basename }}"
+          when: item | length > 0
+          check_mode: false
+
+        - name: Fail the host with the original failure
+          ansible.builtin.fail:
+            msg: >-
+              {{ inventory_hostname }}: 접속 해석 중 '{{ ansible_failed_task.name | default('?') }}' 단계가 실패했습니다(임시 키는 지웠습니다).
+              {{ ansible_failed_result.msg | default('') }}

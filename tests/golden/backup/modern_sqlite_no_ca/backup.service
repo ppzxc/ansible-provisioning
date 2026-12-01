@@ -1,0 +1,15 @@
+# Ansible managed
+[Unit]
+Description=Host Agents daily backup (restic via resticprofile)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+EnvironmentFile=/etc/restic/env
+ExecStart=/bin/sh -c '/usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default unlock; /usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default backup'
+ProtectSystem=strict
+ReadWritePaths=/var/cache/restic /var/log/host-agents /var/lib/host-agents -/var/backups -/srv/app one -/var/lib/app
+PrivateTmp=true
+NoNewPrivileges=true

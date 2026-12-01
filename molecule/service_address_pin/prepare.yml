@@ -1,0 +1,66 @@
+---
+# 자체 서명 인증서(두 Service 이름)를 컨트롤러에서 만들어 컨테이너 신뢰 저장소에 넣고, 응답자 둘을 띄운다.
+- name: Make the certificate on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Generate a self-signed certificate for the two Service names
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - ec
+          - -pkeyopt
+          - ec_paramgen_curve:prime256v1
+          - -nodes
+          - -days
+          - "2"
+          - -subj
+          - /CN=o2.example.test
+          - -addext
+          - subjectAltName=DNS:o2.example.test,DNS:s3.example.test
+          - -addext
+          - basicConstraints=critical,CA:TRUE
+          - -keyout
+          - "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pin-key.pem"
+          - -out
+          - "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pin-cert.pem"
+        creates: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pin-cert.pem"
+
+- name: Install the trust anchor and start the fake Service
+  hosts: all
+  gather_facts: false
+  tasks:
+    - name: Copy certificate and responder
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pin-cert.pem", dest: /etc/pki/ca-trust/source/anchors/pin-cert.pem, mode: "0644"}
+        - {src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pin-key.pem", dest: /root/pin-key.pem, mode: "0600"}
+        - {src: "{{ lookup('env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pin-cert.pem", dest: /root/pin-cert.pem, mode: "0644"}
+        - {src: responder.py, dest: /root/responder.py, mode: "0644"}
+    - name: Keep a copy of the original hosts file
+      ansible.builtin.copy:
+        src: /etc/hosts
+        dest: /root/hosts.orig
+        remote_src: true
+        mode: "0644"
+    - name: Trust the certificate
+      ansible.builtin.command: update-ca-trust
+      changed_when: true
+    - name: Start the fake Service on two loopback addresses
+      ansible.builtin.shell: >-
+        setsid nohup python3 /root/responder.py {{ item }} 8443 /root/pin-cert.pem /root/pin-key.pem >/dev/null 2>&1 &
+      loop: ["127.0.0.1", "127.0.0.2"]
+      changed_when: true
+    - name: Wait until both answer
+      ansible.builtin.wait_for:
+        host: "{{ item }}"
+        port: 8443
+        timeout: 20
+      loop: ["127.0.0.1", "127.0.0.2"]

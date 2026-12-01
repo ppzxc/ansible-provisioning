@@ -1,0 +1,61 @@
+---
+# deliver.yml 이후 symlink 교체와 정리 (ADR-0006 §2.8). 호출 전에 새 바이너리로 설정 검증이 끝나 있어야 한다.
+# 일반 파일로 남은 기존 바이너리(예: 0.108.0)는 삭제하지 않고 <agent_dir>/legacy-<binary>로 보존한다(최초 전환 롤백용).
+# 한 호출자가 여러 바이너리를 먼저 모두 전달한 뒤 하나씩 전환하면(backup: restic, resticprofile) 경로 fact는 마지막 전달의 것이다.
+# 호출자가 _deliver_agent·_deliver_version을 넘기면 이 바이너리의 경로와 현재 symlink 상태를 다시 구한다(넘기지 않으면 직전 전달의 fact를 쓴다).
+- name: Set the paths of the binary to switch
+  ansible.builtin.set_fact:
+    _deliver_agent_dir: "{{ host_agents_install_root }}/{{ _deliver_agent }}"
+    _deliver_version_dir: "{{ host_agents_install_root }}/{{ _deliver_agent }}/{{ _deliver_version }}"
+    _deliver_new_path: "{{ host_agents_install_root }}/{{ _deliver_agent }}/{{ _deliver_version }}/{{ _deliver_binary }}"
+    _deliver_link: "{{ host_agents_bin_dir }}/{{ _deliver_binary }}"
+  when: _deliver_version is defined
+
+# 조건 없이 돈다: register가 있는 태스크를 건너뛰면 deliver가 남긴 _deliver_current를 "skipped" 결과로 덮어써 MON-050이 죽는다.
+- name: Read the current install symlink of the binary to switch
+  ansible.builtin.stat:
+    path: "{{ _deliver_link }}"
+    follow: false
+  register: _deliver_current
+
+- name: "[MON-050] Preserve a pre-existing regular-file binary before the first symlink switch"
+  ansible.builtin.copy:
+    src: "{{ _deliver_link }}"
+    dest: "{{ _deliver_agent_dir }}/legacy-{{ _deliver_binary }}"
+    remote_src: true
+    force: false
+    owner: "{{ host_agents_owner }}"
+    group: "{{ host_agents_group }}"
+    mode: '0755'
+  when:
+    - _deliver_current.stat.exists
+    - not _deliver_current.stat.islnk
+
+- name: "[MON-051] Point the install symlink at the new version"
+  ansible.builtin.file:
+    src: "{{ _deliver_new_path }}"
+    dest: "{{ _deliver_link }}"
+    state: link
+    force: true
+    owner: "{{ host_agents_owner }}"
+    group: "{{ host_agents_group }}"
+  notify: "{{ _deliver_handler }}"
+
+- name: "[MON-052] Find installed version directories"
+  ansible.builtin.find:
+    paths: "{{ _deliver_agent_dir }}"
+    file_type: directory
+  register: _deliver_installed
+  check_mode: false
+
+# 현재 버전 + 직전 버전 1개만 보존한다. 직전 = 교체 전 symlink 대상(현재와 다를 때), 같으면(재실행) 가장 최근에 만든 다른 버전.
+- name: "[MON-053] Prune versions older than the previous one"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  vars:
+    _others: "{{ _deliver_installed.files | rejectattr('path', 'equalto', _deliver_version_dir) | list }}"
+    _linked_prev: "{{ _deliver_current.stat.lnk_source | default('') | dirname }}"
+    _newest_other: "{{ (_others | sort(attribute='mtime') | last).path if _others | length > 0 else '' }}"
+    _keep_prev: "{{ _linked_prev if _linked_prev in (_others | map(attribute='path') | list) else _newest_other }}"
+  loop: "{{ _others | map(attribute='path') | difference([_keep_prev]) | list }}"

@@ -21,19 +21,44 @@ _Avoid_: 배포, 셋업
 _Avoid_: 작업, 잡
 
 **대상 그룹**:
-용도에 대응하는 인벤토리 그룹(예: `monitoring`). 용도별 변수는 `group_vars/<그룹>.yml`에 둔다
+용도에 대응하는 인벤토리 그룹(예: `servers`). 용도별 변수는 `group_vars/<그룹>.yml`에 둔다
 _Avoid_: 타깃 서버
 
-**모니터링(monitoring)**:
-첫 용도. `otelcol`과 `restic` 두 롤을 `monitoring` 그룹에 적용한다
+**Host Agents**:
+첫 용도. 수집 에이전트(`otelcol-contrib`)와 백업 에이전트(`restic`/`resticprofile`)를 서버에 설치·설정한다. 롤은 `monitoring`(수집)·`backup`(백업)이고 `playbooks/host_agents.yml`이 진입점이다
 
-**otelcol**:
-OpenTelemetry Collector. 호스트의 텔레메트리를 수집·전송하는 에이전트
-_Avoid_: 수집기(모호함)
+**Host Agents Backup Only**:
+`host_agents_backup_only` 그룹. 이 그룹의 호스트는 백업 에이전트(`restic`/`resticprofile`)만 받고 수집 에이전트(otelcol) 단계는 하나도 돌지 않는다(로그를 다른 수집 체계가 맡는 호스트). 수집 토큰은 필요 없고 Service Address Pin 대상이다
+_Avoid_: 부분 제외
 
-**restic**:
-백업 도구. 호스트 데이터를 저장소로 백업한다
-_Avoid_: 백업 에이전트
+**Host Agents 입력**:
+호스트 하나의 에이전트 설정 객체. 출처는 로컬 인벤토리 변수(`host_agents_local_docs`, `host_agents_openbao` 블록 없음) 또는 OpenBao(블록 있음)이고 검증 규칙은 같다. 필수 키가 빠지면 호스트를 바꾸기 전에 실패한다
+
+**Host Agents Exclusion**:
+`host_agents_excluded` 그룹. 이 그룹의 호스트는 Host Agents 대상에서 빠진다
+
+**대상 규칙**:
+`target_hosts` ∩ `servers` − `host_agents_excluded`. `target_hosts`는 필수이고 한 번에 25%씩 돈다
+
+**Raw Provisioning Path**:
+Python 3.7+가 없는 CentOS 6/7 호스트에 Ansible 모듈 대신 `ansible.builtin.raw`로 같은 결과를 내는 경로. 쓰기 전 확인·이동 헬퍼와 변경 여부 규약(내용 해시·모드 비교)을 공용 롤(`raw_provisioning`)이 갖고, `--check`에서는 아무것도 바꾸지 않는다. 결정 요지는 `docs/adr/0002-raw-provisioning-path.md`
+_Avoid_: raw 모드, raw 폴백
+
+**Envelope Parsing**:
+수집기가 로그 줄의 고정 포맷이 정한 필드(시각, 프로세스, pid, 포맷이 가진 경우의 severity)만 구조화 필드로 올리는 것. 원문은 본문으로 그대로 두고 바꾸지 않는다. 메시지의 의미(누가 로그인했나 등) 해석은 Envelope Parsing이 아니고 중앙(OpenObserve)에서 한다. 파싱에 실패한 줄도 버리지 않고 `log.parse_error=true`를 붙인다
+_Avoid_: 로그 파싱(엣지 층만 뜻할 때), 정규화
+
+**Service**:
+여러 작업이 함께 쓰는 공유 시스템(OpenObserve, RustFS 등). 주소(Service URL)를 한 번만 두고, 호스트 이름은 Service Address Pin이 가리킬 수 있는 유일한 이름이다
+_Avoid_: 에이전트(이 공유 시스템을 가리킬 때)
+
+**Endpoint**:
+자산에 닿는 한 가지 방법: 주소, 포트, 프로토콜, 기본 Credential. 다른 자산의 Endpoint를 경유(`via`)할 수 있고 자산은 여러 개를 가질 수 있다. 접속은 OpenBao Endpoint에서 읽는다
+_Avoid_: 접속 정보, 타깃
 
 **Spec ID**:
 `[ABC-NNN]` 형식. 태스크 이름 ↔ `docs/spec/*.md` 표 ↔ 검증을 잇는 키
+
+**Service Address Pin**:
+호스트(또는 그룹) 변수 `host_agents_service_address_pins`로 "이 Service 이름은 이 내부 주소"를 선언하면 그 호스트의 hosts 파일에 마커 블록 하나로 쓰는 것. 이름은 해석된 Service URL(OpenObserve·RustFS)의 호스트 이름, 주소는 IP 리터럴이어야 하고, 쓰기 전에 이름·주소 조합으로 TLS 연결이 되는지 확인한다(연결 실패만 실패, HTTP 상태는 무시). 선언이 없으면 파일을 건드리지 않고 비우면 블록을 지운다. 명세 ID는 `PIN-*`
+_Avoid_: hosts 덮어쓰기, DNS 오버라이드

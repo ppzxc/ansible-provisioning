@@ -1,6 +1,6 @@
 # ansible-provisioning
 
-서버 프로비저닝 Ansible playbook 프로젝트. 현재 용도는 모니터링(`otelcol`, `restic`)이고, 이후 docker·유저 설정 등
+서버 프로비저닝 Ansible playbook 프로젝트. 현재 용도는 Host Agents(`monitoring`, `backup` 롤)이고, 이후 docker·유저 설정 등
 다른 프로비저닝 용도를 같은 구조에 추가한다.
 
 ## 빠른 시작
@@ -8,8 +8,8 @@
 ```sh
 uv sync --all-groups
 uv run ansible-galaxy collection install -r collections/requirements.yml -p collections
-uv run ansible-playbook site.yml                            # 전체
-uv run ansible-playbook playbooks/monitoring.yml -l <패턴>   # 한 용도만
+uv run ansible-playbook site.yml -e target_hosts=host-a                  # 전체
+uv run ansible-playbook playbooks/host_agents.yml -e target_hosts=host-a # 한 용도만
 uv run ansible-lint
 ```
 
@@ -17,15 +17,24 @@ uv run ansible-lint
 
 ```
 site.yml                      진입점(playbooks/*.yml을 import)
-playbooks/<용도>.yml          용도별 playbook (현재 monitoring.yml)
-inventory/hosts.yml           예시 인벤토리(가명). 그룹 = 용도
-inventory/group_vars|host_vars 변수 (이름공간 provisioning_<롤>_*)
+playbooks/<용도>.yml          용도별 playbook (현재 host_agents.yml). 공용 플레이는 playbooks/common/
+inventory/hosts.yml           예시 인벤토리(가명). 그룹 = servers, host_agents_excluded, host_agents_backup_only
+inventory/group_vars|host_vars 변수 (이름공간 provisioning_<롤>_*, Host Agents 예외는 ADR-0001)
 collections/requirements.yml  외부 컬렉션
 collections/ansible_collections/ppzxc/provisioning/   인접 컬렉션
-  roles/{otelcol,restic}/     용도별 롤(defaults·tasks·handlers·templates·files·meta)
+  roles/monitoring/            수집 에이전트(otelcol-contrib)
+  roles/backup/                백업 에이전트(restic/resticprofile)
+  roles/agent_binary/          두 롤이 같이 쓰는 바이너리 받기·전달·전환과 버전 표
+  roles/raw_provisioning/      CentOS 6/7 raw 경로 공용 헬퍼
+  roles/service_address_pin/   Service Address Pin(hosts 파일 마커 블록)
+  plugins/{lookup,filter,callback,module_utils}/   OpenBao 읽기·접속 해석, 입력·raw 규칙, 임시 키 정리
 docs/spec/*.md                스펙 표(Spec ID ↔ 태스크 이름 ↔ 검증)
 docs/adr/                     결정 기록
-tests/                        pytest
+docs/host-agents-deploy-inventory.md  Host Agents 배포 내역서
+molecule/                     실제 컨테이너 시나리오(monitoring, backup, service_address_pin). 느리고 CI가 돈다
+tests/                        pytest(빠른 것 + slow)와 tests/golden/(렌더링 기준)
+scripts/                      게이트(명세·시크릿·인프라 상세 검사)와 golden 생성기
+GLOSSARY.md                   용어
 ```
 
 ## 용도 추가
@@ -33,3 +42,88 @@ tests/                        pytest
 1. `roles/<용도>/` 롤 추가(`ppzxc/provisioning/roles/`)
 2. `playbooks/<용도>.yml` 추가 + `site.yml`에 import 한 줄
 3. 인벤토리에 그룹, `group_vars/<그룹>.yml`에 변수
+
+## Host Agents 실행
+
+```sh
+uv run ansible-playbook -i <인벤토리> playbooks/host_agents.yml -e target_hosts=host-a,host-b
+```
+
+- 대상 = `target_hosts` ∩ `servers` − `host_agents_excluded`. `target_hosts`는 필수이고 한 번에 25%씩 돈다
+  (`docs/spec/host_agents.md`).
+- 입력 출처: 호스트(또는 그룹) 변수 `host_agents_openbao`가 **없으면** 로컬 인벤토리 변수 `host_agents_local_docs`를 읽고
+  OpenBao를 쓰지 않는다. **있으면**(`{}`도 된다) OpenBao에서 접속(Endpoint·Credential·경유지)과 입력을 읽는다.
+  OpenBao 값은 환경 변수 `VAULT_ADDR`, `VAULT_ROLE_ID`, `VAULT_SECRET_ID`로만 준다(`docs/spec/openbao.md`).
+- 임시 개인키는 실행이 성공하든 실패하든 지운다(정리 플레이 + `ansible.cfg`의 `callbacks_enabled`).
+- 게이트: `uv run pytest -m "not slow"`(빠른 것), `uv run pytest`(전체), `uv run ruff check . && uv run mypy`,
+  `uv run python scripts/validate_specs.py`, `bash scripts/secret-scan.sh --all`,
+  `uv run python scripts/check_infra_details.py --all`. 커밋 전 검사는 `lefthook install`.
+
+## Semaphore 템플릿 등록
+
+세 템플릿 모두 Playbook은 `playbooks/host_agents.yml`, Repository는 이 저장소, Inventory는 운영 인벤토리(Static, `servers`·`host_agents_excluded`·
+`host_agents_backup_only` 그룹을 가진 것)다. **Limit은 비워 둔다**(고정하면 일부 호스트만 처리되고도 성공으로 보인다).
+Survey variables에 `target_hosts`(쉼표로 구분한 인벤토리 호스트 이름, 필수, 기본값 없음)를 둔다. 전체에 적용하려면 `servers`를 직접 입력한다.
+Host Agents를 적용하지 않을 호스트는 템플릿이 아니라 인벤토리 그룹 `host_agents_excluded`에 넣는다.
+
+| 템플릿 이름 | CLI args | 하는 일 |
+|---|---|---|
+| `[에이전트] 수집·백업 에이전트 설치와 설정 (전체)` | 없음(태그 없음) | 바이너리 설치, 설정, 스케줄, repo 초기화, 등록 이벤트 전체 |
+| `[에이전트] 수집·백업 에이전트 설정만 재적용` | `--tags agents_config` | 두 에이전트의 설정만 다시 적용. 설치·repo 초기화·등록 이벤트 없음 |
+| `[에이전트] 백업 에이전트만 설치와 설정` | `--tags backup` | restic/resticprofile만. otelcol 단계는 건너뜀 |
+
+- 접속 해석·입력 검증·임시 키 정리는 어느 태그로 돌려도 항상 먼저 돈다.
+- 설정만 재적용 템플릿은 Dry Run(`--check`)과 Diff(`--diff`)를 켜면 호스트를 하나도 바꾸지 않고 바뀔 내용만 보여 준다.
+  CentOS 6/7(Raw Provisioning Path)도 `--check`에서는 아무것도 바꾸지 않고 렌더링본과 원격의 차이만 출력한다.
+- 로컬에서는 `uv run ansible-playbook -i <인벤토리> playbooks/host_agents.yml -e target_hosts=host-a --tags agents_config --check --diff`.
+
+### Environment(변수 그룹)
+
+OpenBao를 읽는 템플릿에는 AppRole 하나를 담은 Environment를 연결한다. **값은 세 개뿐이다.** 평문 토큰은 넣지 않는다.
+
+| 이름 | 종류 | 내용 |
+|---|---|---|
+| `VAULT_ADDR` | Environment variable | OpenBao 주소(예: `https://openbao.example.com:8200`) |
+| `VAULT_ROLE_ID` | Secret | 이 저장소 전용 AppRole의 role_id |
+| `VAULT_SECRET_ID` | Secret | 그 AppRole의 secret_id |
+
+사설 CA는 `VAULT_CACERT`(러너의 CA 파일 경로)로 준다. AppRole과 정책의 정의는 OpenBao를 관리하는 쪽의 몫이고 이 저장소에 없다.
+
+## `--check --diff` 대조와 카나리 순서
+
+infra-automation으로 이미 적용한 호스트를 이 저장소로 옮길 때는 두 저장소를 같은 날 각각 적용하지 않는다. 대조는 이 저장소의
+설정만 재적용을 `--check --diff`로 돌려 **변경이 0건인지** 보는 것이다.
+
+1. 대조: OS 경로별로 최소 1대씩(현대 경로, EL7 raw, EL6 raw, Backup Only, `tcp_check` 검사 호스트)을 `target_hosts`로 주고 `--check --diff`. 차이가 있으면 원인을 푼 뒤에만 다음으로 간다.
+2. 카나리: 한 대에 설치와 설정 (전체)를 적용하고 한 번 더 돌려 `changed=0`을 본다. 등록 이벤트(`job=inventory`)와 다음 날 백업 스냅샷·수집 건수를 확인한다.
+   CentOS 6/7 첫 호스트는 적용 전에 `ansible -m raw -a 'cat /etc/redhat-release' <host>`로 접속을 확인한다.
+3. 확대: 나머지에 적용한다(한 번에 25%씩).
+4. 템플릿 세 개를 이 저장소로 옮긴다.
+
+## Service Address Pin 적용 순서
+
+공인 IP를 내리는 내부망 서버가 같은 Service 이름(OpenObserve·RustFS)을 내부 경로로 쓰게 한다. Service URL과 TLS 인증서 이름은 바꾸지 않는다.
+선언은 호스트(또는 그룹) 변수에 둔다. 실제 주소 값은 공개 저장소가 아니라 Semaphore 인벤토리 그룹·호스트 변수에만 둔다.
+
+```yaml
+host_agents_service_address_pins:
+  - name: openobserve.example.com   # 해석된 Service URL의 호스트 이름이어야 한다
+    address: 192.0.2.50             # IP 리터럴
+  - name: rustfs.example.com
+    address: 192.0.2.51
+```
+
+순서를 지킨다.
+
+1. **Service 쪽 내부 경로와 출발지 허용 목록을 연다.** 도달 확인은 TLS 연결만 보고 허용 목록 등록 여부는 판정하지 못하므로 여기서 직접 확인한다.
+2. **Service Address Pin을 선언하고 설정만 재적용을 돈다.** 먼저 `--check --diff`로 바뀔 블록을 본다(도달 확인은 읽기 전용이라 `--check`에서도 돌아 실패할 선언이 미리 드러난다).
+   이름·주소 조합으로 TLS 연결이 안 되면 그 호스트는 쓰지 않고 실패한다. 여기서 멈춘다.
+3. **수집·백업을 확인한다.** 수집 건수가 끊기지 않았는지, 다음 백업 스냅샷이 생기는지 본다. 에이전트는 이름을 연결마다 다시 풀어 재기동하지 않는다.
+4. **Endpoint를 내부 주소·경유지로 바꾼다.** 열린 문제가 있다. 지금 `tcp_check` 대상 목록은 ssh Endpoint의 주소·포트를 그대로 쓰고 `via`를 보지 않는다.
+   Endpoint를 내부 주소와 경유지로 바꾸면 공인 쪽 검사 호스트가 그 내부 주소에 닿지 못해 Unreachable Host 오탐이 난다.
+   **4단계 전에** 경유 Endpoint를 대상에서 뺄지, 경유지에서 검사할지를 별도 이슈로 정한다(`docs/adr/0005-tcp-check-reachability.md`).
+5. **공인 IP를 내린다.**
+
+- **되돌리기**: `host_agents_service_address_pins`를 빈 목록(`[]`)으로 하고 다시 적용한다. 마커 블록만 지워지고 다른 줄은 그대로다. 선언을 아예 안 둔 호스트는 hosts 파일을 건드리지 않는다.
+- **Service 주소가 바뀔 때**: hosts 블록이 DNS를 가리므로 같은 변수의 `address`를 고쳐 설정만 재적용을 돈다(변경도 같은 도달 확인을 거친다). 고치지 않으면 옛 주소로 계속 접속한다.
+- 설치·설정만 재적용·백업 템플릿 모두 이 단계를 포함하고 Host Agents Backup Only 호스트도 대상이다. 명세는 `docs/spec/service_address_pin.md`.

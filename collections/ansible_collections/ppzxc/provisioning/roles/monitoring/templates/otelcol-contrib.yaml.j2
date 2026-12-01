@@ -1,0 +1,643 @@
+# Ansible managed — ISMS 수집 표준 (ADR-0006 §2.3, §2.7, ADR-0008). 시크릿은 포함하지 않으며 ${env:…}로 secrets.env를 참조한다.
+{% macro o2_common(stream=none) %}
+    endpoint: {{ (o2_endpoint ~ '/api/' ~ o2_org) | to_json }}
+    headers:
+      Authorization: "Basic ${env:O2_BASIC_AUTH}"
+{% if stream %}
+      stream-name: {{ stream }}
+{% endif %}
+{% if o2_ca_file | length > 0 %}
+    tls:
+      ca_file: {{ o2_ca_file | to_json }}
+{% endif %}
+{% endmacro %}
+{#
+  Envelope Parsing (ADR-0008). 원문 body는 건드리지 않고 포맷이 정한 필드만 attributes/Timestamp/severity에 올린다.
+  regex_parser가 on_error: send_quiet라 맞지 않는 줄은 그대로 통과하고, 그런 줄에는 log.parse_error=true를 붙인다(버리지 않음).
+  성공한 줄에는 log.parse_error=false를 명시한다 — 실패가 없어도 OpenObserve에 컬럼이 생겨 파싱 실패율 알림 SQL이 동작한다.
+  연도가 없는 시각(RFC3164, yum)은 collector가 수집 시점 기준으로 추정하고, 타임존은 Probe가 읽은 호스트 값을 쓴다.
+  모든 operator가 같은 if 조건(해당 포맷의 파일)으로 묶여 있어 한 수신기 안에서 파일별로 다른 파서를 쓴다.
+#}
+{% macro env_ops(fmt, members) %}
+{% set paths = [] %}
+{% for e in members %}{% set _ = paths.append('attributes["log.file.path"] matches "' ~ (e.path | ppzxc.provisioning.host_agents_glob_regex) ~ '"') %}{% endfor %}
+{% set c = '(' ~ (paths | join(' or ')) ~ ')' %}
+{% set tz = (host_agents_timezone | default('Asia/Seoul', true)) | to_json %}
+{% set months = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)' %}
+{% set sevmap %}
+          mapping:
+            trace: [HEAVYDEBUG, TRACEDEBUG]
+            debug: [SUBDEBUG, DDEBUG]
+            info2: [NOTICE]
+            fatal: [CRITICAL]
+{% endset %}
+{% if fmt == 'syslog' %}
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: {{ c | to_json }}
+        regex: '^(?P<ts>{{ months }}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})\s(?P<hostname>\S+)\s(?P<process_name>[^\s:\[]+)(?:\[(?P<process_pid>\d+)\])?:\s?(?P<message>.*)$'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%b %e %H:%M:%S'
+          location: {{ tz }}
+{% set g = '(' ~ c ~ ' and attributes["message"] != nil)' %}
+      - type: move
+        from: attributes.process_name
+        to: attributes["process.executable.name"]
+        if: {{ g | to_json }}
+      - type: move
+        from: attributes.process_pid
+        to: attributes["process.pid"]
+        if: {{ (g ~ ' and attributes["process_pid"] != ""') | to_json }}
+      - type: remove
+        field: attributes.process_pid
+        if: {{ (g ~ ' and attributes["process_pid"] == ""') | to_json }}
+      - type: remove
+        field: attributes.hostname
+        if: {{ g | to_json }}
+      - type: remove
+        field: attributes.ts
+        if: {{ g | to_json }}
+{% elif fmt == 'audit' %}
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: {{ c | to_json }}
+        regex: '^type=(?P<audit_type>\S+) msg=audit\((?P<epoch>\d+\.\d+):(?P<audit_serial>\d+)\):\s?(?P<rest>.*)$'
+        timestamp:
+          parse_from: attributes.epoch
+          layout_type: epoch
+          layout: s.ms
+{% set g = '(' ~ c ~ ' and attributes["rest"] != nil)' %}
+      - type: key_value_parser
+        parse_from: attributes.rest
+        parse_to: attributes["audit.fields"]
+        on_error: send_quiet
+        if: {{ g | to_json }}
+      - type: move
+        from: attributes.audit_type
+        to: attributes["audit.type"]
+        if: {{ g | to_json }}
+      - type: move
+        from: attributes.audit_serial
+        to: attributes["audit.serial"]
+        if: {{ g | to_json }}
+      - type: remove
+        field: attributes.epoch
+        if: {{ g | to_json }}
+      - type: remove
+        field: attributes.rest
+        if: {{ g | to_json }}
+{% elif fmt == 'fail2ban' %}
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: {{ c | to_json }}
+        regex: '^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}) (?P<component>\S+)\s+\[(?P<process_pid>\d+)\]:\s+(?P<level>[A-Z]+)\s+(?P<message>.*)$'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%Y-%m-%d %H:%M:%S,%L'
+          location: {{ tz }}
+        severity:
+          parse_from: attributes.level
+{{ sevmap }}{% set g = '(' ~ c ~ ' and attributes["message"] != nil)' %}
+      - type: move
+        from: attributes.process_pid
+        to: attributes["process.pid"]
+        if: {{ g | to_json }}
+      - type: remove
+        field: attributes.ts
+        if: {{ g | to_json }}
+      - type: remove
+        field: attributes.level
+        if: {{ g | to_json }}
+{% elif fmt == 'dnf' %}
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: {{ c | to_json }}
+        regex: '^(?P<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{4}))\s+(?P<level>[A-Z]+)\s+(?P<message>.*)$'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%Y-%m-%dT%H:%M:%S%z'
+        severity:
+          parse_from: attributes.level
+{{ sevmap }}{% set g = '(' ~ c ~ ' and attributes["message"] != nil)' %}
+      - type: remove
+        field: attributes.ts
+        if: {{ g | to_json }}
+      - type: remove
+        field: attributes.level
+        if: {{ g | to_json }}
+{% elif fmt == 'yum' %}
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: {{ c | to_json }}
+        regex: '^(?P<ts>{{ months }}\s+\d{1,2}\s\d{2}:\d{2}:\d{2})\s(?P<message>.*)$'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%b %e %H:%M:%S'
+          location: {{ tz }}
+{% set g = '(' ~ c ~ ' and attributes["message"] != nil)' %}
+      - type: remove
+        field: attributes.ts
+        if: {{ g | to_json }}
+{% elif fmt == 'dpkg' %}
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        on_error: send_quiet
+        if: {{ c | to_json }}
+        regex: '^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) (?P<dpkg_action>\S+) (?P<message>.*)$'
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: strptime
+          layout: '%Y-%m-%d %H:%M:%S'
+          location: {{ tz }}
+{% set g = '(' ~ c ~ ' and attributes["message"] != nil)' %}
+      - type: move
+        from: attributes.dpkg_action
+        to: attributes["dpkg.action"]
+        if: {{ g | to_json }}
+      - type: remove
+        field: attributes.ts
+        if: {{ g | to_json }}
+{% endif %}
+      - type: add
+        field: attributes["log.parse_error"]
+        value: true
+        if: {{ (c ~ ' and attributes["message"] == nil' if fmt != 'audit' else c ~ ' and attributes["audit.type"] == nil') | to_json }}
+      - type: add
+        field: attributes["log.parse_error"]
+        value: false
+        if: {{ (c ~ ' and attributes["message"] != nil' if fmt != 'audit' else c ~ ' and attributes["audit.type"] != nil') | to_json }}
+{% endmacro %}
+{#
+  컨테이너 로그(Asset 문서 agents.otel.container_logs). docker json-file 드라이버 파일을 읽으므로 검증한 modern 경로에서만 켠다.
+#}
+{% set container_logs = (host_agents_inputs.otel_container_logs | default(false) | bool) and (host_agents_os_path | default('modern')) == 'modern' %}
+{% set legacy = (host_agents_os_path | default('modern')) == 'legacy_el6' %}
+{% set app_telemetry = host_agents_inputs.otel_app_telemetry | default(false) | bool %}
+extensions:
+  file_storage:
+    directory: {{ otelcol_storage_dir }}
+    compaction:
+      on_rebound: true
+      directory: {{ otelcol_storage_dir }}
+      rebound_needed_threshold_mib: 100
+      rebound_trigger_threshold_mib: 10
+
+receivers:
+{% for stream, entries in host_agents_inputs.otel_logs | groupby('stream') %}
+  filelog/{{ stream }}:
+    include:
+{% for entry in entries %}
+      - {{ entry.path | to_json }}
+{% endfor %}
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    attributes:
+      log_type: {{ stream }}
+    # service.name은 파일 그룹별로 붙인다. 수신기 ID(filelog/<stream>)는 file_storage 체크포인트 키라 바꾸지 않고,
+    # 본문은 건드리지 않는다(원문 유지). 글롭은 host_agents_glob_regex가 정규식으로 옮긴다.
+    operators:
+{% for entry in entries %}
+      - type: add
+        field: resource["service.name"]
+        value: {{ (entry.service | default(stream | replace('_logs', ''), true)) | to_json }}
+        if: {{ ('attributes["log.file.path"] matches "' ~ (entry.path | ppzxc.provisioning.host_agents_glob_regex) ~ '"') | to_json }}
+{% endfor %}
+{% if stream != 'app_logs' %}
+{% for fmt, fmt_paths in otel_log_formats.items() %}
+{% set members = entries | selectattr('path', 'in', fmt_paths) | list %}
+{% if members | length > 0 %}
+{{ env_ops(fmt, members) }}{% endif %}
+{% endfor %}
+{% endif %}
+    retry_on_failure:
+      enabled: true
+{% endfor %}
+  # 백업 결과 jsonl (backup 역할의 run-finally 훅이 append). 본문(원문 JSON)은 유지하고 필드를 attributes로 파싱한다.
+  filelog/backup_logs:
+    include:
+      - {{ otel_backup_log_path | to_json }}
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    attributes:
+      log_type: backup_logs
+    operators:
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: gotime
+          layout: '2006-01-02T15:04:05Z07:00'
+      - type: add
+        field: resource["service.name"]
+        value: {{ otel_service_backup | to_json }}
+    retry_on_failure:
+      enabled: true
+  # 호스트 상태 점검 jsonl(RAID 상태 등, #335). 백업과 같이 본문(원문 JSON)은 유지하고 필드를 attributes로 파싱한다.
+  filelog/host_status_logs:
+    include:
+{% for entry in otel_host_status_logs %}
+      - {{ entry.path | to_json }}
+{% endfor %}
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    attributes:
+      log_type: host_status_logs
+    operators:
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: gotime
+          layout: '2006-01-02T15:04:05Z07:00'
+{% for entry in otel_host_status_logs %}
+      - type: add
+        field: resource["service.name"]
+        value: {{ entry.service | to_json }}
+        if: {{ ('attributes["log.file.path"] == "' ~ entry.path ~ '"') | to_json }}
+{% endfor %}
+    retry_on_failure:
+      enabled: true
+{% if host_agents_journald | default(false) | bool %}
+  journald:
+    start_at: end
+    storage: file_storage
+    operators:
+      - type: add
+        field: attributes.log_type
+        value: system_logs
+      - type: add
+        field: resource["service.name"]
+        value: {{ otel_service_journald | to_json }}
+      # journald는 PRIORITY(syslog 0..7)를 갖고 있으므로 severity로 올린다. 본문(원문 맵)은 그대로 둔다.
+      - type: severity_parser
+        parse_from: body["PRIORITY"]
+        if: 'body["PRIORITY"] != nil'
+        mapping:
+          fatal: ['0', '1', '2']
+          error: '3'
+          warn: '4'
+          info2: '5'
+          info: '6'
+          debug: '7'
+{% endif %}
+{% if container_logs %}
+  # docker json-file 드라이버 파일(컨테이너 1개 = 파일 1개)을 글롭 하나로 읽는다. 수신기 ID는 체크포인트 키라 바꾸지 않는다.
+  # 컨테이너가 compose 라벨을 json-file `labels` 옵션으로 싣는다는 전제: 줄마다 attrs에 라벨이 붙고(container operator가 attributes.attrs로 보존),
+  # service.name은 <프로젝트>-<서비스>, 라벨이 없으면 "container"다. 컨테이너 ID는 파일명에서 container.id로 올린다(이름·버전은 container-number·OCI version 라벨이 있을 때만). 본문은 줄 끝 개행만 뗀다.
+  # Docker가 16KiB로 쪼갠 줄(마지막 조각만 개행으로 끝남)은 recombine이 합친다. 이름이 바뀐 로테이션 파일은 filelog가 이어서 읽는다.
+  filelog/containers:
+    include:
+      - {{ otel_container_log_glob | to_json }}
+    start_at: end
+    include_file_path: true
+    storage: file_storage
+    operators:
+      - type: container
+        format: docker
+        add_metadata_from_filepath: false
+      - type: recombine
+        combine_field: body
+        combine_with: ""
+        is_last_entry: 'body matches "\\n$"'
+        source_identifier: attributes["log.file.path"]
+        max_log_size: {{ otel_container_max_log_size }}
+      - type: add
+        field: body
+        value: EXPR(trimSuffix(body, "\n"))
+      # 레벨(Spec #236, ADR-0008): 포맷이 실제로 레벨을 가진 줄만 severity로 올린다. 키워드로 추정하지 않으므로 해당 없는 줄(keepalived 등)은 severity가 비고,
+      # 본문은 그대로이며 파싱용 임시 속성(_lvl, _vk)은 바로 지운다. app_logs에는 log.parse_error를 붙이지 않는다(대상이 아닌 줄이 오탐이 되므로).
+      # JSON 한 줄 로그: 최상위 level(logstash 형식·Caddy) 또는 log.level(ECS 형식).
+      - type: json_parser
+        parse_from: body
+        parse_to: attributes._lvl
+        if: 'body matches "^\\{"'
+        on_error: send_quiet
+      - type: severity_parser
+        parse_from: attributes._lvl.level
+        preset: none
+        if: 'attributes["_lvl"] != nil and attributes["_lvl"]["level"] != nil'
+        on_error: send_quiet
+        mapping: &container_levels
+          trace: [trace]
+          debug: [debug]
+          info: [info]
+          warn: [warn, warning]
+          error: [error, err, severe]
+          fatal: [fatal, critical, panic, dpanic]
+      - type: severity_parser
+        parse_from: attributes._lvl.log.level
+        preset: none
+        if: 'attributes["_lvl"] != nil and attributes["_lvl"]["level"] == nil and attributes["_lvl"]["log"] != nil and attributes["_lvl"]["log"]["level"] != nil'
+        on_error: send_quiet
+        mapping: *container_levels
+      # valkey 텍스트 로그: `<pid>:<역할> <일> <월> <연도> <시각> <레벨 문자> ...` (. debug, - verbose→debug2, * notice→info, # warning→warn)
+      - type: regex_parser
+        parse_from: body
+        parse_to: attributes
+        regex: '^\d+:[XCSM] \d{2} [A-Za-z]{3} \d{4} [0-9:.]+ (?P<_vk>[.*#-]) '
+        if: 'body matches "^\\d+:[XCSM] "'
+        on_error: send_quiet
+      - type: severity_parser
+        parse_from: attributes._vk
+        preset: none
+        if: 'attributes["_vk"] != nil'
+        on_error: send_quiet
+        mapping:
+          debug: ["."]
+          debug2: ["-"]
+          info: ["*"]
+          warn: ["#"]
+      # trace context(Spec #253): 같은 임시 JSON(_lvl)의 trace id 키를 LogRecord의 TraceID/SpanID/flags로 올린다(otel_app_telemetry와 무관).
+      # 32자리 16진수이면서 전부 0이 아닌 id만 올린다. 그 외(없음, 빈 값, 전부 0, 형식 오류)는 건너뛰므로 trace context도 오류도 없다.
+{% for k in otel_container_trace_keys %}
+      - type: trace_parser
+        trace_id:
+          parse_from: attributes._lvl.{{ k.trace_id }}
+        span_id:
+          parse_from: attributes._lvl.{{ k.span_id }}
+{% if k.trace_flags is defined %}
+        trace_flags:
+          parse_from: attributes._lvl.{{ k.trace_flags }}
+{% endif %}
+        if: 'attributes["_lvl"] != nil and type(attributes["_lvl"]["{{ k.trace_id }}"]) == "string" and attributes["_lvl"]["{{ k.trace_id }}"] matches "^[0-9a-fA-F]{32}$" and not (attributes["_lvl"]["{{ k.trace_id }}"] matches "^0+$") and type(attributes["_lvl"]["{{ k.span_id }}"]) == "string" and attributes["_lvl"]["{{ k.span_id }}"] matches "^[0-9a-fA-F]{16}$" and not (attributes["_lvl"]["{{ k.span_id }}"] matches "^0+$")'
+        on_error: send_quiet
+{% endfor %}
+      - type: remove
+        field: attributes._lvl
+        if: 'attributes["_lvl"] != nil'
+        on_error: send_quiet
+      - type: remove
+        field: attributes._vk
+        if: 'attributes["_vk"] != nil'
+        on_error: send_quiet
+      - type: add
+        field: attributes.log_type
+        value: app_logs
+      - type: regex_parser
+        parse_from: attributes["log.file.name"]
+        parse_to: attributes
+        regex: '^(?P<container_id>[0-9a-f]{64})-json\.log$'
+        on_error: send_quiet
+      - type: move
+        from: attributes.container_id
+        to: resource["container.id"]
+        if: 'attributes["container_id"] != nil'
+      - type: add
+        field: resource["service.name"]
+        value: EXPR(attributes["attrs"]["com.docker.compose.project"] + "-" + attributes["attrs"]["com.docker.compose.service"])
+        if: 'attributes["attrs"] != nil and attributes["attrs"]["com.docker.compose.project"] != nil and attributes["attrs"]["com.docker.compose.service"] != nil'
+      - type: add
+        field: resource["service.name"]
+        value: {{ otel_container_default_service | to_json }}
+        if: 'resource["service.name"] == nil'
+      # compose가 붙이는 container-number 라벨이 있으면 컨테이너 이름을 <프로젝트>-<서비스>-<번호>로 재구성한다(container_name: 직접 지정 시 실제 이름과 다를 수 있다).
+      - type: add
+        field: resource["container.name"]
+        value: EXPR(attributes["attrs"]["com.docker.compose.project"] + "-" + attributes["attrs"]["com.docker.compose.service"] + "-" + attributes["attrs"]["com.docker.compose.container-number"])
+        if: 'attributes["attrs"] != nil and attributes["attrs"]["com.docker.compose.project"] != nil and attributes["attrs"]["com.docker.compose.service"] != nil and attributes["attrs"]["com.docker.compose.container-number"] != nil'
+      # 이미지의 OCI 버전 라벨이 있으면 service.version으로 올린다.
+      - type: add
+        field: resource["service.version"]
+        value: EXPR(attributes["attrs"]["org.opencontainers.image.version"])
+        if: 'attributes["attrs"] != nil and attributes["attrs"]["org.opencontainers.image.version"] != nil'
+    retry_on_failure:
+      enabled: true
+{% endif %}
+  hostmetrics:
+    collection_interval: {{ otel_hostmetrics_interval }}
+    scrapers:
+{# conntrack은 Probe가 커널 파일을 확인한 호스트에서만 켠다(없으면 network 스크레이퍼가 매 주기 부분 오류를 낸다). #}
+{% set hostmetrics_scrapers = otel_hostmetrics_scrapers
+   | combine(otel_hostmetrics_scrapers_legacy_el6 if legacy else {}, recursive=true)
+   | combine(otel_hostmetrics_scrapers_conntrack if (host_agents_conntrack | default(false) | bool) else {}, recursive=true) %}
+{{ hostmetrics_scrapers | to_nice_yaml(indent=2) | indent(6, true) }}
+{% if otel_tcpcheck_enabled | bool %}
+  # 서버 도달성(ADR-0010): 검사하는 쪽 호스트에만. 대상은 servers 전체(Backup Only 포함, 제외 목록 빼고)의 SSH 주소:포트이며 tasks/tcpcheck_targets.yml이 OpenBao에서 만든다.
+  tcp_check:
+    collection_interval: {{ otel_tcpcheck_interval }}
+    targets:
+{% for target in otel_tcpcheck_targets | default([]) %}
+      - endpoint: {{ target | to_json }}
+{% endfor %}
+{% endif %}
+{% if host_agents_inputs.otel_docker_metrics | bool %}
+  docker_stats:
+    endpoint: {{ otel_docker_endpoint }}
+    collection_interval: {{ otel_hostmetrics_interval }}
+{% endif %}
+{% if app_telemetry %}
+  # 컨테이너 앱 텔레메트리(Asset 문서 agents.otel.app_telemetry, ADR-0012): HTTP만 연다(gRPC 없음).
+  otlp:
+    protocols:
+      http:
+        endpoint: "{{ otel_otlp_bind }}:{{ otel_otlp_http_port }}"
+{% endif %}
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+  batch:
+    send_batch_size: 1024
+    timeout: 1s
+  # 호스트 단위 리소스 속성(ADR-0006 §2.3). 값은 MON-036이 검증·조립한다(host.id/host.ip는 없으면 생략).
+  resource/host:
+    attributes:
+{% for key, value in host_agents_resource_attrs.attributes.items() %}
+      - key: {{ key }}
+        value: {{ value | to_json }}
+        action: upsert
+{% endfor %}
+{% if app_telemetry %}
+  # Business Telemetry 잡음 규칙(ADR-0012, 갈래 B). 트레이스는 Caddy span이 든 트레이스만 남기고 /docs 아래는 버린다.
+  # 정책 판정: drop이 하나라도 있으면 버림, sample이 하나라도 있으면 남김, 둘 다 없으면 버림(= Caddy가 시작하지 않은 트레이스).
+  # drop 정책은 하위 정책이 AND라서 패턴마다 정책 하나를 둔다. 늦게 온 span이 단독으로 다시 판정되지 않도록 non_sampled_cache_size를 둔다.
+  tail_sampling:
+    decision_wait: {{ otel_trace_decision_wait }}
+    num_traces: {{ otel_trace_num_traces }}
+{% if legacy %}
+    # legacy_el6(0.119.0)에는 drop 정책과 non_sampled_cache_size가 없다. and 정책으로 "Caddy span이 있고 문서 경로 span이 없는" 트레이스만 남긴다.
+    # invert_match는 트레이스의 모든 span이 패턴에 안 걸릴 때만 참이다.
+    policies:
+      - name: caddy-business-not-docs
+        type: and
+        and:
+          and_sub_policy:
+            - name: caddy
+              type: string_attribute
+              string_attribute:
+                key: service.name
+                values: [caddy]
+{% for key in ['url.path', 'http.route'] %}
+            - name: no-docs-{{ key | replace('.', '-') }}
+              type: string_attribute
+              string_attribute:
+                key: {{ key }}
+                values: [{{ otel_app_docs_regex | to_json }}]
+                enabled_regex_matching: true
+                invert_match: true
+{% endfor %}
+{% else %}
+    decision_cache:
+      non_sampled_cache_size: {{ otel_trace_non_sampled_cache_size }}
+    policies:
+      - name: caddy-business
+        type: string_attribute
+        string_attribute:
+          key: service.name
+          values: [caddy]
+      - name: drop-docs
+        type: drop
+        drop:
+          drop_sub_policy:
+            - name: docs-path
+              type: ottl_condition
+              ottl_condition:
+                error_mode: ignore
+                span:
+                  - {{ ('IsMatch(attributes["url.path"], "' ~ otel_app_docs_regex ~ '")') | to_json }}
+                  - {{ ('IsMatch(attributes["http.route"], "' ~ otel_app_docs_regex ~ '")') | to_json }}
+{% endif %}
+  # 메트릭 잡음 규칙: Caddy 출처는 caddy_http_*만, http.server.*는 http.route가 문서·관리 경로인 데이터포인트를 버린다.
+  # 관리 경로(otel_app_management_path)는 비공개 값이라 저장소 기본값이 비어 있고, 비면 그 경로 규칙만 렌더링하지 않는다.
+{% set route_regex = '^(' ~ (['/docs'] + ([otel_app_management_path | regex_escape | replace('\\', '\\\\')] if otel_app_management_path | default('') | length > 0 else [])) | join('|') ~ ')(/|$)' %}
+{% set noise_conditions = [
+  'resource.attributes["service.name"] == "caddy" and not IsMatch(metric.name, "^caddy_http_")',
+  'IsMatch(metric.name, "^http[.]server[.]") and IsMatch(' ~ ('attributes' if legacy else 'datapoint.attributes') ~ '["http.route"], "' ~ route_regex ~ '")'] %}
+  filter/app_metrics:
+    error_mode: ignore
+{% if legacy %}
+    metrics:
+      datapoint:
+{% else %}
+    metric_conditions:
+{% endif %}
+{% for c in noise_conditions %}
+      - {{ c | to_json }}
+{% endfor %}
+{% endif %}
+  # 메트릭 service.name: hostmetrics와 docker_stats를 구분한다. OTLP로 들어온 앱 메트릭의 service.name은 건드리지 않는다.
+  resource/hostmetrics:
+    attributes:
+      - key: service.name
+        value: {{ otel_service_hostmetrics | to_json }}
+        action: upsert
+  resource/docker:
+    attributes:
+      - key: service.name
+        value: {{ otel_service_docker | to_json }}
+        action: upsert
+
+connectors:
+  routing/logs:
+    default_pipelines: [logs/app_logs]
+    table:
+{% for stream in host_agents_log_streams if stream != 'app_logs' %}
+      - context: log
+        condition: attributes["log_type"] == "{{ stream }}"
+        pipelines: [logs/{{ stream }}]
+{% endfor %}
+
+exporters:
+{% for stream in host_agents_log_streams %}
+  # 로그: 소형 영속 bytes 큐 + block_on_overflow + 무한 재시도. 큐가 차면 filelog가 멈추고 원본 파일이 버퍼가 된다.
+  otlphttp/{{ stream }}:
+{{ o2_common(stream) }}    sending_queue:
+      enabled: true
+      storage: file_storage
+{% if legacy %}
+      # v0.119.0(legacy_el6): bytes 큐와 신규 역압 키 미지원 → 배치 개수 큐 + 구 이름 blocking (validate로 확인, ADR-0006 §2.8)
+      queue_size: {{ otel_log_queue_batches_legacy_el6 }}
+      blocking: true
+{% else %}
+      sizer: bytes
+      queue_size: {{ otel_log_queue_bytes }}
+      block_on_overflow: true
+{% endif %}
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+{% endfor %}
+  # 메트릭: 로그와 분리된 메모리 큐, 역압 없이 폐기 가능.
+  otlphttp/metrics:
+{{ o2_common() }}    sending_queue:
+      enabled: true
+{% if legacy %}
+      blocking: false
+{% else %}
+      block_on_overflow: false
+{% endif %}
+{% if app_telemetry %}
+  # 트레이스: app_traces 스트림 하나. 메모리 큐라 로그의 디스크 큐와 공간을 다투지 않는다.
+  otlphttp/app_traces:
+{{ o2_common(otel_app_traces_stream) }}    sending_queue:
+      enabled: true
+{% if legacy %}
+      blocking: false
+{% else %}
+      block_on_overflow: false
+{% endif %}
+{% endif %}
+
+service:
+  extensions: [file_storage]
+  pipelines:
+    logs/in:
+      receivers: [{% for stream, _ in host_agents_inputs.otel_logs | groupby('stream') %}filelog/{{ stream }}, {% endfor %}filelog/backup_logs, filelog/host_status_logs, {% if host_agents_journald | default(false) | bool %}journald, {% endif %}{% if container_logs %}filelog/containers, {% endif %}]
+      processors: [memory_limiter, resource/host]
+      exporters: [routing/logs]
+{% for stream in host_agents_log_streams %}
+    logs/{{ stream }}:
+      receivers: [routing/logs]
+      processors: [batch]
+      exporters: [otlphttp/{{ stream }}]
+{% endfor %}
+    metrics/host:
+      receivers: [hostmetrics]
+      processors: [memory_limiter, resource/host, resource/hostmetrics, batch]
+      exporters: [otlphttp/metrics]
+{% if otel_tcpcheck_enabled | bool %}
+    metrics/tcpcheck:
+      receivers: [tcp_check]
+      processors: [memory_limiter, resource/host, batch]
+      exporters: [otlphttp/metrics]
+{% endif %}
+{% if host_agents_inputs.otel_docker_metrics | bool %}
+    metrics/docker:
+      receivers: [docker_stats]
+      processors: [memory_limiter, resource/host, resource/docker, batch]
+      exporters: [otlphttp/metrics]
+{% endif %}
+{% if app_telemetry %}
+    # OTLP 로그는 어떤 파이프라인에도 넣지 않는다(컨테이너 로그와 중복되므로 수신기 단계에서 버려진다).
+    traces/otlp:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/host, tail_sampling, batch]
+      exporters: [otlphttp/app_traces]
+    metrics/otlp:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/host, filter/app_metrics, batch]
+      exporters: [otlphttp/metrics]
+{% endif %}

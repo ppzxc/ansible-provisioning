@@ -1,0 +1,10 @@
+# Ansible managed — 시각 동기 jsonl 회전 (#336). otelcol filelog는 fingerprint로 회전을 따라간다.
+/var/log/host-agents/time-sync.jsonl {
+    daily
+    rotate 3
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root root
+}

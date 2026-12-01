@@ -1,0 +1,55 @@
+---
+# Host Agents(수집 에이전트 monitoring, 백업 에이전트 backup) 진입점. 이 단계는 대상 규칙과 입력 해석만 갖는다.
+#
+# 대상 = target_hosts ∩ servers − host_agents_excluded.
+#   - target_hosts는 필수다(Play 0이 비어 있으면 어떤 호스트도 건드리기 전에 실패한다. 빠뜨린 변수가 모든 서버로 넓어지지 않게).
+#   - 쉼표 입력은 ':'로 바꾼다. 쉼표가 남으면 Ansible이 쉼표로만 나눠 ':&servers:!host_agents_excluded'가 마지막 호스트에만 붙는다.
+#   - 한 번에 25%씩 돈다.
+#
+# 실행 예시:
+#   ansible-playbook -i <인벤토리> playbooks/host_agents.yml -e target_hosts=host-a,host-b
+#
+# 접속 해석(OpenBao)과 입력 해석은 --tags 실행에서도 항상 먼저 돈다(tags: always).
+# host_agents_openbao 블록이 없으면 접속은 인벤토리 변수(ansible_host 등)를 그대로 쓰고 입력은 host_agents_local_docs에서 읽는다.
+
+# Play 0: target_hosts 필수. 아래 호스트 패턴은 --syntax-check·lint가 변수 없이도 읽히게 default('')를 쓰고, 빈 값은 여기서 막는다.
+- name: Require target_hosts
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tags: [always]
+  tasks:
+    - name: Assert that target_hosts names at least one host
+      ansible.builtin.assert:
+        that: (target_hosts | default('') | trim | length) > 0
+        fail_msg: "target_hosts가 필요합니다(-e target_hosts=host-a,host-b). 비워 두면 대상이 모든 서버로 넓어질 수 있어 실행하지 않습니다."
+        quiet: true
+
+# Play 1: 접속 해석. 임시 개인키를 만든다(정리는 Play 3와 ppzxc.provisioning.openbao_key_cleanup callback).
+- name: Resolve the OpenBao connection of every target
+  ansible.builtin.import_playbook: common/resolve_connection.yml
+  vars:
+    connection_hosts: "{{ (target_hosts | default('')) | regex_replace('\\s*,\\s*', ':') }}:&servers:!host_agents_excluded"
+  tags: [always]
+  when: host_agents_openbao is defined
+
+# Play 2: Host Agents 적용. 입력 해석이 변경 태스크보다 먼저다.
+- name: Apply Host Agents
+  hosts: "{{ (target_hosts | default('')) | regex_replace('\\s*,\\s*', ':') }}:&servers:!host_agents_excluded"
+  serial: 25%
+  gather_facts: false
+  roles:
+    - role: ppzxc.provisioning.monitoring
+      become: true
+      tags: [otel]
+    - role: ppzxc.provisioning.backup
+      become: true
+      tags: [backup]
+
+# Play 3: 임시 개인키 정리. 성공·실패와 관계없이 지워지도록 callback이 한 번 더 지운다.
+- name: Cleanup the temporary controller credentials
+  ansible.builtin.import_playbook: common/cleanup_connection.yml
+  vars:
+    connection_hosts: "{{ (target_hosts | default('')) | regex_replace('\\s*,\\s*', ':') }}:&servers:!host_agents_excluded"
+  tags: [always]
+  when: host_agents_openbao is defined

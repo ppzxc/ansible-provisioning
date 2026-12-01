@@ -1,7 +1,7 @@
 [project]
 name = "provisioning"
 version = "0.1.0"
-description = "모니터링(otelcol·restic) 등 서버 프로비저닝 Ansible playbook 프로젝트"
+description = "Host Agents(monitoring·backup) 등 서버 프로비저닝 Ansible playbook 프로젝트"
 requires-python = ">=3.12"
 dependencies = []
 
@@ -9,8 +9,15 @@ dependencies = []
 dev = [
   "ansible-core==2.21.4",
   "ansible-lint>=25.9,<27",
+  "jsonschema==4.26.0",
+  "PyYAML==6.0.3",
   "pytest==9.0.2",
+  "pytest-xdist==3.8.0",
+  "pytest-timeout>=2.4,<3",
   "ruff>=0.14,<1",
+  "mypy>=1.18,<2",
+  "types-PyYAML",
+  "types-jsonschema",
 ]
 molecule = [
   "molecule==26.8.0",
@@ -24,9 +31,61 @@ package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["collections", "."]
+# 순수 Python 핵심은 인접 컬렉션의 plugins/module_utils/에 있다. collections/를 경로에 두면
+# `from ansible_collections.ppzxc.provisioning.plugins.module_utils.x import ...`로 그대로 import된다.
+# 테스트는 tests/ 한 폴더에 평평하게 두고 서로 `import openbao_fake`처럼 가져온다(tests·scripts를 경로에 둔다).
+pythonpath = ["collections", ".", "tests", "scripts"]
+markers = [
+  "slow: ansible-playbook을 실제로 실행하는 테스트(tests/conftest.py가 자동 표시, 커밋 hook은 제외, CI는 실행)",
+  "spec(id): 이 테스트가 검증하는 Spec ID(3-Way Spec 검증기가 읽는다)",
+]
 addopts = "-p no:cacheprovider --strict-markers"
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+extend-exclude = ["collections/ansible_collections/community", "collections/ansible_collections/ansible"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PL", "RUF"]
+ignore = [
+  "PLR2004", # 테스트의 기대값 리터럴
+  "E501",    # 줄 길이는 ruff format이 코드에 맞춘다. 한글 주석은 칸 수를 2배로 세어 120을 쉽게 넘는다
+  "PLR0913", # 필터 어댑터는 Ansible 인자 순서를 그대로 받는다
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLC0415", "E402"]
+# infra-automation에서 옮긴 시험·하네스·검증 코어는 원본 스타일을 둔다(동작은 시험이 고정한다). 새로 쓰는 코드는 전부 규칙을 따른다.
+# shortcut: 옮긴 파일의 서식 규칙만 끈다. 그 파일을 크게 고칠 때 규칙을 켜고 고친다.
+"scripts/openbao_validation.py" = ["UP031", "B905", "RUF005", "PLR0912"]
+"tests/test_*.py" = ["E731", "E741", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "PLR0917", "B905"]
+"collections/ansible_collections/ppzxc/provisioning/plugins/module_utils/raw_provisioning.py" = ["UP031", "UP032", "RUF005", "PLR0917", "PLR0912", "B904"]
+"tests/conftest.py" = ["SIM102", "PLR0912", "B905"]
+"tests/openbao_fake.py" = ["RUF059", "PLR0912", "PLR0911"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "collections:tests:scripts"
+explicit_package_bases = true
+namespace_packages = true
+files = ["collections/ansible_collections/ppzxc/provisioning/plugins", "scripts"]
+# tests/는 pytest가 검증한다(fixture·dict 접근이 많아 엄격한 타입을 걸지 않는다).
+exclude = ["collections/ansible_collections/(community|ansible)/", "^tests/"]
+
+[[tool.mypy.overrides]]
+module = ["ansible.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# infra-automation scripts/openbao_validation.py를 그대로 옮긴 검증 코어(fake OpenBao 하네스가 쓴다). 동작은 시험이 고정한다.
+# shortcut: 타입을 붙이지 않았다. 이 모듈을 고칠 일이 생기면 그때 타입을 단다.
+module = ["openbao_validation"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+# infra-automation filter_plugins/raw_provisioning.py를 통째로 옮긴 raw 헬퍼 코어(백업·Service Address Pin이 공용). 동작은 시험이 고정한다.
+# shortcut: 타입을 붙이지 않았다. 이 모듈을 크게 고칠 때 단다.
+module = ["ansible_collections.ppzxc.provisioning.plugins.module_utils.raw_provisioning"]
+ignore_errors = true

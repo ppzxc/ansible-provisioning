@@ -1,0 +1,43 @@
+---
+# modern 경로(Python 있음): 모듈로 블록을 쓴다. CentOS 6/7은 raw.yml.
+# 읽기 전용이라 --check에서도 돈다(check_mode: false). curl은 HTTP 상태를 판정에 쓰지 않는다(-f 없음): 연결·TLS가 안 될 때만 실패한다.
+# 이미 같은 블록이 있어도 건너뛰지 않는다.
+- name: "[PIN-011] Check that each pinned name answers over TLS at its declared address (read-only, runs under --check)"
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --connect-timeout
+      - "10"
+      - --max-time
+      - "30"
+      - --resolve
+      - "{{ item.resolve }}"
+      - "{{ item.url }}"
+  loop: "{{ host_agents_service_address_pins | ppzxc.provisioning.service_address_pin_probe_targets(host_agents_services) }}"
+  loop_control:
+    label: "{{ item.resolve }}"
+  check_mode: false
+  changed_when: false
+
+- name: "[PIN-012] Write the managed block (one marked block, other lines untouched)"
+  ansible.builtin.blockinfile:
+    path: "{{ host_agents_service_address_pin_hosts_file }}"
+    marker: "# {mark} ppzxc.provisioning service-address-pin"
+    block: "{% for p in host_agents_service_address_pins %}{{ p.address }} {{ p.name }}\n{% endfor %}"
+    owner: "{{ host_agents_service_address_pin_owner }}"
+    group: "{{ host_agents_service_address_pin_group }}"
+    mode: "0644"
+    create: false
+  when: host_agents_service_address_pins | length > 0
+
+# 소유·권한을 주지 않는다: 지울 블록이 없으면 파일을 전혀 건드리지 않는다.
+- name: "[PIN-013] Remove the managed block when no pin is declared"
+  ansible.builtin.blockinfile:
+    path: "{{ host_agents_service_address_pin_hosts_file }}"
+    marker: "# {mark} ppzxc.provisioning service-address-pin"
+    state: absent
+  when: host_agents_service_address_pins | length == 0
