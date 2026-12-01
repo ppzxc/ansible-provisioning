@@ -76,7 +76,15 @@ def _inventory(tmp_path, hosts, excluded=(), others=(), source="openbao", local_
 
 
 def run_entry(
-    tmp_path, fake, inventory, target=None, extra_vars=None, check=False, disable_cleanup_callback=False, tags=None, ssh_rc=0
+    tmp_path,
+    fake,
+    inventory,
+    target=None,
+    extra_vars=None,
+    check=False,
+    disable_cleanup_callback=False,
+    tags=None,
+    ssh_rc=0,
 ):
     """host_agents.yml 다음에 입력 객체를 덤프하는 플레이를 붙여 돌린다. (결과, 호스트별 덤프)."""
     bindir = tmp_path / "bin"

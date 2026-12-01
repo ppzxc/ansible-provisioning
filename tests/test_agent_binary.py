@@ -181,7 +181,7 @@ def test_a_single_file_bz2_release_is_decompressed_into_an_executable_binary(tmp
 def test_the_version_table_is_shared_with_every_role_that_depends_on_agent_binary():
     """backup이 같은 표를 읽는다(BAK-001): 표는 agent_binary vars에만 있고 monitoring은 의존성으로 본다."""
     meta = yaml.safe_load((PROVISIONING / "roles" / "monitoring" / "meta" / "main.yml").read_text())
-    assert "ppzxc.provisioning.agent_binary" in meta["dependencies"]
+    assert {"role": "ppzxc.provisioning.agent_binary"} in meta["dependencies"]
     table = yaml.safe_load((PROVISIONING / "roles" / "agent_binary" / "vars" / "main.yml").read_text())
     for role in ("monitoring", "backup"):
         own = yaml.safe_load((PROVISIONING / "roles" / role / "vars" / "main.yml").read_text()) or {}

@@ -70,7 +70,9 @@ def test_the_shared_binary_tasks_are_called_through_the_agent_binary_role_with_t
 def test_the_service_address_pin_runs_after_input_resolution_and_before_any_install_or_config_task():
     names = [_name(t) for t in yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8"))]
     idx = {k: next(i for i, n in enumerate(names) if k in n) for k in ("Resolve and validate", "Service Address Pin")}
-    first_block = next(i for i, t in enumerate(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text())) if "block" in t)
+    first_block = next(
+        i for i, t in enumerate(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text())) if "block" in t
+    )
     assert idx["Resolve and validate"] < idx["Service Address Pin"] < first_block
 
 

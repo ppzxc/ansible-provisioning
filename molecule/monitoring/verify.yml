@@ -6,7 +6,7 @@
   gather_facts: true
   tasks:
     - name: "[VERIFY-MON-006] otelcol-contrib is active and enabled"
-      ansible.builtin.command: systemctl is-active otelcol-contrib
+      ansible.builtin.command: systemctl is-active otelcol-contrib  # noqa: command-instead-of-module
       register: _active
       changed_when: false
       retries: 10
@@ -14,7 +14,7 @@
       until: _active.stdout == 'active'
 
     - name: "[VERIFY-MON-006] otelcol-contrib is enabled"
-      ansible.builtin.command: systemctl is-enabled otelcol-contrib
+      ansible.builtin.command: systemctl is-enabled otelcol-contrib  # noqa: command-instead-of-module
       changed_when: false
 
     - name: Gather what the other checks need
@@ -79,7 +79,9 @@
 
     - name: "[VERIFY-MON-004-DIR] The config directory is root:otelcol 0750"
       ansible.builtin.assert:
-        that: st['/etc/otelcol'].isdir and st['/etc/otelcol'].pw_name == 'root' and st['/etc/otelcol'].gr_name == 'otelcol' and st['/etc/otelcol'].mode == '0750'
+        that:
+          - st['/etc/otelcol'].isdir and st['/etc/otelcol'].mode == '0750'
+          - st['/etc/otelcol'].pw_name == 'root' and st['/etc/otelcol'].gr_name == 'otelcol'
         quiet: true
 
     - name: "[VERIFY-MON-004-CONF] The config is written root:otelcol 0640 and carries the log pipeline"
@@ -115,7 +117,7 @@
         quiet: true
 
     - name: "[VERIFY-MON-066] systemd knows the unit (daemon-reload ran)"
-      ansible.builtin.command: systemctl show -p LoadState --value otelcol-contrib
+      ansible.builtin.command: systemctl show -p LoadState --value otelcol-contrib  # noqa: command-instead-of-module
       register: _load
       changed_when: false
       failed_when: _load.stdout != 'loaded'
