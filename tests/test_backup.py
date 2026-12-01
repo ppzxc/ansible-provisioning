@@ -12,14 +12,12 @@ import shutil
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 from typing import ClassVar
 
 import pytest
 import yaml
+from _helpers import ROLES, ROOT_DIR, load_tasks
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-ROLES = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles"
 ROLE = ROLES / "backup"
 AGENT_BINARY = ROLES / "agent_binary"
 
@@ -101,14 +99,8 @@ def _render(tmp_path, name, dest, **over):
     return (tmp_path / dest).read_text()
 
 
-def _flat(items):
-    for t in items:
-        yield t
-        yield from _flat(t.get("block", []))
-
-
 def _tasks():
-    return list(_flat(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8"))))
+    return load_tasks(ROLE / "tasks" / "main.yml")
 
 
 def _task(prefix):

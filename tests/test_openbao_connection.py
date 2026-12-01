@@ -5,13 +5,10 @@
 """
 
 import copy
-from pathlib import Path
-
-import pytest
-
-ROOT_DIR = Path(__file__).resolve().parent.parent
 
 import openbao_validation as ov
+import pytest
+from _helpers import ROOT_DIR
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connection import (
     ConnectionResolutionError as ConnectionError_,
 )

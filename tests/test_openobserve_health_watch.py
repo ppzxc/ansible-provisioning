@@ -13,13 +13,12 @@ import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import ROLES, ROOT_DIR
 
-ROOT = Path(__file__).resolve().parent.parent
-ROLE = ROOT / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
+ROLE = ROLES / "monitoring"
 SCRIPT = ROLE / "files" / "openobserve-health-check.sh"
 TASKS = ROLE / "tasks" / "o2_health_watch.yml"
 WEBHOOK_URL_PATH = "/hook/SECRET-WEBHOOK-PATH"
@@ -264,7 +263,7 @@ def _deploy(tmp_path, is_checker, os_path="modern", expect_ok=True, notify=None)
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
-        cwd=ROOT,
+        cwd=ROOT_DIR,
         timeout=120,
     )
     if expect_ok:
@@ -386,7 +385,7 @@ def test_deploy_fails_before_any_change_when_the_alert_notify_document_is_missin
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
-        cwd=ROOT,
+        cwd=ROOT_DIR,
         timeout=120,
     )
     assert res.returncode != 0 and "secrets/services/alert/notify" in res.stdout + res.stderr

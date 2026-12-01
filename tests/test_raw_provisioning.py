@@ -9,12 +9,9 @@ import grp
 import os
 import stat
 import subprocess
-from pathlib import Path
 
 import pytest
-
-ROOT_DIR = Path(__file__).resolve().parent.parent
-
+from _helpers import ROOT_DIR, stub_bin
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.raw_provisioning import (
     raw_authorized_key_cmd,
     raw_changed,
@@ -335,23 +332,13 @@ def test_raw_changed_reads_marker_line_only():
     assert raw_changed("echo __RAW_CHANGED__ in banner text\n") is False
 
 
-def _stub_bin(tmp_path, scripts):
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    for name, body in scripts.items():
-        f = bindir / name
-        f.write_text("#!/bin/sh\n" + body + "\n")
-        f.chmod(0o755)
-    return bindir
-
-
 def _run(tmp_path, bindir, cmd):
     return sh("PATH=%s:$PATH; %s" % (bindir, cmd))
 
 
 def test_group_created_only_when_missing(tmp_path):
     log = tmp_path / "calls"
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         {
             "getent": "exit 2",
@@ -362,14 +349,14 @@ def test_group_created_only_when_missing(tmp_path):
     assert r.returncode == 0 and raw_changed(r.stdout)
     assert log.read_text().strip() == "groupadd -g 1500 ops"
 
-    bindir = _stub_bin(tmp_path, {"getent": "echo ops:x:1500:"})
+    bindir = stub_bin(tmp_path, {"getent": "echo ops:x:1500:"})
     r = _run(tmp_path, bindir, raw_group_cmd("ops", 1500))
     assert r.returncode == 0 and not raw_changed(r.stdout)
 
 
 def test_group_gid_drift_is_corrected(tmp_path):
     log = tmp_path / "calls"
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         {
             "getent": "echo ops:x:999:",
@@ -382,7 +369,7 @@ def test_group_gid_drift_is_corrected(tmp_path):
 
 
 def test_group_failure_is_propagated(tmp_path):
-    bindir = _stub_bin(tmp_path, {"getent": "exit 2", "groupadd": "exit 9"})
+    bindir = stub_bin(tmp_path, {"getent": "exit 2", "groupadd": "exit 9"})
     r = _run(tmp_path, bindir, raw_group_cmd("ops", None))
     assert r.returncode != 0 and not raw_changed(r.stdout)
 
@@ -394,7 +381,7 @@ USER_STUBS = {
 
 def test_user_created_with_tier_options(tmp_path):
     log = tmp_path / "calls"
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         {
             "getent": "exit 2",
@@ -407,7 +394,7 @@ def test_user_created_with_tier_options(tmp_path):
 
 
 def test_user_in_sync_is_unchanged(tmp_path):
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         dict(
             USER_STUBS,
@@ -424,7 +411,7 @@ def test_user_in_sync_is_unchanged(tmp_path):
 
 def test_user_drift_is_fixed_with_a_single_usermod(tmp_path):
     log = tmp_path / "calls"
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         dict(
             USER_STUBS,
@@ -441,11 +428,11 @@ def test_user_drift_is_fixed_with_a_single_usermod(tmp_path):
 
 def test_absent_user_is_removed_only_if_present(tmp_path):
     log = tmp_path / "calls"
-    bindir = _stub_bin(tmp_path, {"getent": "echo x:x:1:1::/h:/s", "userdel": 'echo "userdel $*" >> %s' % log})
+    bindir = stub_bin(tmp_path, {"getent": "echo x:x:1:1::/h:/s", "userdel": 'echo "userdel $*" >> %s' % log})
     r = _run(tmp_path, bindir, raw_user_cmd("old", [], "/bin/bash", None, None, "absent"))
     assert raw_changed(r.stdout)
     assert log.read_text().strip() == "userdel -r old"
-    bindir = _stub_bin(tmp_path, {"getent": "exit 2"})
+    bindir = stub_bin(tmp_path, {"getent": "exit 2"})
     r = _run(tmp_path, bindir, raw_user_cmd("old", [], "/bin/bash", None, None, "absent"))
     assert r.returncode == 0 and not raw_changed(r.stdout)
 
@@ -456,7 +443,7 @@ KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc user@host"
 def _key_env(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
-    bindir = _stub_bin(tmp_path, {"getent": "echo %s:x:1:1::%s:/bin/sh" % (OWNER, home)})
+    bindir = stub_bin(tmp_path, {"getent": "echo %s:x:1:1::%s:/bin/sh" % (OWNER, home)})
     return home, bindir
 
 
@@ -560,7 +547,7 @@ def test_rm_cmd_reports_change_only_when_file_existed(tmp_path):
 
 def test_yum_installs_only_missing_packages(tmp_path):
     log = tmp_path / "calls"
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         {
             "rpm": 'case "$3" in curl) exit 0;; *) exit 1;; esac',
@@ -570,13 +557,13 @@ def test_yum_installs_only_missing_packages(tmp_path):
     r = _run(tmp_path, bindir, raw_yum_cmd(["curl", "git", "nc"]))
     assert r.returncode == 0 and raw_changed(r.stdout)
     assert log.read_text().strip() == "yum -y install git nc"
-    bindir = _stub_bin(tmp_path, {"rpm": "exit 0", "yum": "exit 9"})
+    bindir = stub_bin(tmp_path, {"rpm": "exit 0", "yum": "exit 9"})
     r = _run(tmp_path, bindir, raw_yum_cmd(["curl"]))
     assert r.returncode == 0 and not raw_changed(r.stdout)
 
 
 def test_yum_failure_is_propagated_but_optional_is_tolerated(tmp_path):
-    bindir = _stub_bin(tmp_path, {"rpm": "exit 1", "yum": "exit 1"})
+    bindir = stub_bin(tmp_path, {"rpm": "exit 1", "yum": "exit 1"})
     assert _run(tmp_path, bindir, raw_yum_cmd(["git"])).returncode != 0
     r = _run(tmp_path, bindir, raw_yum_cmd(["bat"], optional=True))
     assert r.returncode == 0 and not raw_changed(r.stdout)
@@ -586,7 +573,7 @@ def test_sysctl_live_values_are_aligned_when_drifted(tmp_path):
     log = tmp_path / "calls"
     (tmp_path / "state_vm.swappiness").write_text("60\n")
     (tmp_path / "state_net.ipv4.tcp_rmem").write_text("4096\t87380\t16777216\n")
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         {
             "sysctl": (
@@ -627,7 +614,7 @@ def _service_stubs(tmp_path, systemd, active, enabled):
             ok(enabled),
             log,
         )
-    return _stub_bin(tmp_path, scripts), log
+    return stub_bin(tmp_path, scripts), log
 
 
 @pytest.mark.parametrize("systemd", [True, False])
@@ -648,12 +635,12 @@ def test_service_in_desired_state_is_unchanged(tmp_path, systemd):
 
 
 def test_service_start_failure_is_propagated(tmp_path):
-    bindir = _stub_bin(tmp_path, {"systemctl": 'case "$1" in is-active) exit 1;; *) exit 1;; esac'})
+    bindir = stub_bin(tmp_path, {"systemctl": 'case "$1" in is-active) exit 1;; *) exit 1;; esac'})
     assert sh("PATH=%s:$PATH; %s" % (bindir, raw_service_cmd("auditd"))).returncode != 0
 
 
 def test_sysv_service_enabled_at_boot_not_just_current_runlevel(tmp_path):
-    bindir = _stub_bin(
+    bindir = stub_bin(
         tmp_path,
         {
             "service": "exit 0",
@@ -667,7 +654,7 @@ def test_sysv_service_enabled_at_boot_not_just_current_runlevel(tmp_path):
 
 
 def test_sudoers_policy_rejected_by_visudo_keeps_existing_file(tmp_path):
-    bindir = _stub_bin(tmp_path, {"visudo": "exit 1"})
+    bindir = stub_bin(tmp_path, {"visudo": "exit 1"})
     dest = tmp_path / "99-security-policy"
     dest.write_bytes(b"Defaults timestamp_timeout=15\n")
     cmd = raw_push_cmd("Defaults bogus\n", str(dest), OWNER, GROUP, "0440", "visudo -cf %s")
@@ -679,7 +666,7 @@ def test_sudoers_policy_rejected_by_visudo_keeps_existing_file(tmp_path):
 
 def _iptables_stub(tmp_path, listing, list_rc=0):
     log = tmp_path / "calls"
-    return _stub_bin(
+    return stub_bin(
         tmp_path,
         {
             "iptables": (
@@ -725,7 +712,7 @@ def test_iptables_insert_puts_rule_at_top_and_failure_propagates(tmp_path):
     r = _run(tmp_path, bindir, raw_iptables_cmd(8080, "tcp", "203.0.113.0/24", "insert"))
     assert r.returncode == 0
     assert log.read_text().strip() == "iptables -I INPUT 1 -s 203.0.113.0/24 -p tcp -m tcp --dport 8080 -j ACCEPT"
-    bindir = _stub_bin(tmp_path, {"iptables": "exit 3"})
+    bindir = stub_bin(tmp_path, {"iptables": "exit 3"})
     assert _run(tmp_path, bindir, raw_iptables_cmd(8080, "tcp", None, "insert")).returncode != 0
 
 
@@ -747,7 +734,7 @@ def _tz_env(tmp_path, current):
     local = tmp_path / "localtime"
     local.symlink_to(zone / current)
     log = tmp_path / "calls"
-    bindir = _stub_bin(tmp_path, {"timedatectl": 'echo "timedatectl $*" >> %s' % log})
+    bindir = stub_bin(tmp_path, {"timedatectl": 'echo "timedatectl $*" >> %s' % log})
     return zone, local, bindir, log
 
 
@@ -778,7 +765,7 @@ def _selinux_env(tmp_path, config_mode, running):
     cfg = tmp_path / "selinux_config"
     cfg.write_text("# comment\nSELINUX=%s\nSELINUXTYPE=targeted\n" % config_mode)
     log = tmp_path / "calls"
-    bindir = _stub_bin(tmp_path, {"setenforce": 'echo "setenforce $*" >> %s' % log, "getenforce": "echo %s" % running})
+    bindir = stub_bin(tmp_path, {"setenforce": 'echo "setenforce $*" >> %s' % log, "getenforce": "echo %s" % running})
     return cfg, bindir, log
 
 
@@ -790,7 +777,7 @@ def test_selinux_config_and_runtime_are_aligned_to_permissive(tmp_path):
     assert cfg.read_text() == "# comment\nSELINUX=permissive\nSELINUXTYPE=targeted\n"
     assert log.read_text().strip() == "setenforce 0"
     log.unlink()
-    bindir = _stub_bin(tmp_path, {"getenforce": "echo Permissive", "setenforce": "echo x >> %s" % log})
+    bindir = stub_bin(tmp_path, {"getenforce": "echo Permissive", "setenforce": "echo x >> %s" % log})
     r = _run(tmp_path, bindir, cmd)
     assert r.returncode == 0 and not raw_changed(r.stdout) and not log.exists()
 
@@ -798,7 +785,7 @@ def test_selinux_config_and_runtime_are_aligned_to_permissive(tmp_path):
 def test_selinux_appends_missing_keys_and_tolerates_absent_subsystem(tmp_path):
     cfg = tmp_path / "selinux_config"
     cfg.write_text("SELINUX=permissive\n")
-    bindir = _stub_bin(tmp_path, {})
+    bindir = stub_bin(tmp_path, {})
     no_rt = lambda c: c.replace("command -v getenforce", "false")
     r = _run(tmp_path, bindir, no_rt(raw_selinux_cmd("permissive", "targeted", str(cfg))))
     assert r.returncode == 0 and raw_changed(r.stdout)
@@ -840,7 +827,7 @@ exit 0
 def _fwd_env(tmp_path, state=""):
     db = tmp_path / "fwd.db"
     db.write_text(state)
-    bindir = _stub_bin(tmp_path, {})
+    bindir = stub_bin(tmp_path, {})
     stub = bindir / "firewall-cmd"
     stub.write_text(FWD_STUB)
     stub.chmod(0o755)
@@ -1007,9 +994,9 @@ def test_firewalld_masquerade_removed_only_outside_external(tmp_path):
 
 
 def test_default_iface_cmd_reads_route(tmp_path):
-    bindir = _stub_bin(tmp_path, {"ip": "echo 'default via 192.0.2.1 dev ens192 proto static metric 100'"})
+    bindir = stub_bin(tmp_path, {"ip": "echo 'default via 192.0.2.1 dev ens192 proto static metric 100'"})
     assert _run(tmp_path, bindir, raw_default_iface_cmd()).stdout.strip() == "ens192"
-    bindir = _stub_bin(tmp_path, {"ip": "exit 0"})
+    bindir = stub_bin(tmp_path, {"ip": "exit 0"})
     assert _run(tmp_path, bindir, raw_default_iface_cmd()).stdout.strip() == ""
 
 
@@ -1037,7 +1024,7 @@ def test_default_route_facts_are_parsed_for_raw_hosts(tmp_path):
         raw_parse_default_route,
     )
 
-    bindir = _stub_bin(tmp_path, {"ip": 'echo "192.0.2.1 via 192.0.2.254 dev enp2s0  src 192.0.2.59"'})
+    bindir = stub_bin(tmp_path, {"ip": 'echo "192.0.2.1 via 192.0.2.254 dev enp2s0  src 192.0.2.59"'})
     out = _run(tmp_path, bindir, raw_default_route_cmd()).stdout
     assert raw_parse_default_route(out) == {
         "interface": "enp2s0",

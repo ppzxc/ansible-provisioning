@@ -10,13 +10,11 @@ import hashlib
 import shutil
 import subprocess
 import tarfile
-from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import GROUP, OWNER, PROVISIONING, ROOT_DIR
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-PROVISIONING = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning"
 ROLE = "ppzxc.provisioning.agent_binary"
 
 
@@ -39,10 +37,6 @@ def _make_release(tmp_path, version, fmt="tar"):
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _id(flag):
-    return subprocess.run(["id", flag], capture_output=True, text=True, check=False).stdout.strip()
-
-
 def _deliver(tmp_path, version, sha=None, check=False, fmt="tar", extra_vars=None, handler="Restart fake"):
     release, real = _make_release(tmp_path, version, fmt)
     call_vars = {
@@ -59,8 +53,8 @@ def _deliver(tmp_path, version, sha=None, check=False, fmt="tar", extra_vars=Non
         "host_agents_cache_dir": str(tmp_path / "cache"),
         "host_agents_install_root": str(tmp_path / "opt"),
         "host_agents_bin_dir": str(tmp_path / "bin"),
-        "host_agents_owner": _id("-un"),
-        "host_agents_group": _id("-gn"),
+        "host_agents_owner": OWNER,
+        "host_agents_group": GROUP,
         **(extra_vars or {}),
     }
     pb = tmp_path / "deliver.yml"

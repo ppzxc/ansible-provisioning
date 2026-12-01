@@ -4,13 +4,12 @@
 """
 
 import subprocess
-from pathlib import Path
 
 import yaml
+from _helpers import ROLES, ROOT_DIR
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_probe import resource_attributes
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-ROLE = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
+ROLE = ROLES / "monitoring"
 MACHINE_ID = "0123456789abcdef0123456789abcdef"
 OS_FACTS = {
     "machine_id": MACHINE_ID,

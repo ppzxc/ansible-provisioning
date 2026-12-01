@@ -7,14 +7,13 @@
 
 import json
 import os
-import stat
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import ROOT_DIR, stub_bin
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
 RESOLVE = ROOT_DIR / "playbooks" / "common" / "resolve_connection.yml"
 CLEANUP = ROOT_DIR / "playbooks" / "common" / "cleanup_connection.yml"
 
@@ -28,17 +27,15 @@ DUMP = """{{ {
 } | to_json }}"""
 
 
-def _stub(path, body):
-    path.write_text("#!/bin/sh\n" + body)
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
-
-
 def run_resolve(tmp_path, fake, hosts, probe_rc=0, extra_vars=None, extra_env=None):
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
     log = tmp_path / "ssh-calls.log"
-    _stub(bindir / "ssh", 'printf "%s\\n" "$*" >> "$STUB_SSH_LOG"\nexit "$STUB_SSH_RC"\n')
-    _stub(bindir / "ssh-keygen", 'printf "%s ENV=%s\\n" "$*" "$BAO_KEY_PASSPHRASE" >> "$STUB_KEYGEN_LOG"\nexit 0\n')
+    bindir = stub_bin(
+        tmp_path,
+        {
+            "ssh": 'printf "%s\\n" "$*" >> "$STUB_SSH_LOG"\nexit "$STUB_SSH_RC"',
+            "ssh-keygen": 'printf "%s ENV=%s\\n" "$*" "$BAO_KEY_PASSPHRASE" >> "$STUB_KEYGEN_LOG"\nexit 0',
+        },
+    )
     (tmp_path / "inv.yml").write_text(
         yaml.safe_dump({"all": {"children": {"servers": {"hosts": {h: {} for h in hosts}}}}})
     )

@@ -3,24 +3,16 @@
 원본: infra-automation tests/test_host_agents.py(docker 그룹 조회 구조 시험).
 """
 
-from pathlib import Path
-
 import pytest
 import yaml
+from _helpers import ROLES, flat_tasks
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-ROLE = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
-
-
-def _flat(items):
-    for t in items:
-        yield t
-        yield from _flat(t.get("block", []))
+ROLE = ROLES / "monitoring"
 
 
 def _main():
     extra = yaml.safe_load((ROLE / "tasks" / "docker_wants.yml").read_text(encoding="utf-8"))
-    return list(_flat(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")) + extra))
+    return list(flat_tasks(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")) + extra))
 
 
 def _task(prefix, tasks):

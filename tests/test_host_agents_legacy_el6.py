@@ -6,23 +6,18 @@ There is no CentOS 6 image, so (like legacy_el7) the path is covered by structur
 available (``OTELCOL_EL6_BIN``), and the documented canary runbook on the first real CentOS 6 host.
 """
 
-import hashlib
 import os
 import shutil
-from pathlib import Path
 
 import pytest
-import test_host_agents_legacy_el7 as el7
 import yaml
-
-ROOT_DIR = Path(__file__).resolve().parent.parent
-MON = el7.MON
-AGENT = el7.AGENT
-_yaml, _task, _play, _release_tar = el7._yaml, el7._task, el7._play, el7._release_tar
+from _helpers import AGENT, MON, fake_otel_release, load_tasks, load_yaml
+from _legacy_harness import env_vars as el7_env_vars
+from _legacy_harness import play, scp_stub, stub_bin
 
 
 def _env_vars(tmp_path):
-    v = el7._env_vars(tmp_path)
+    v = el7_env_vars(tmp_path)
     (tmp_path / "etc" / "init.d").mkdir(parents=True, exist_ok=True)
     v.update(
         {
@@ -39,44 +34,38 @@ def _env_vars(tmp_path):
 
 def _fakebin(tmp_path):
     """Fake scp (copy) plus stateful SysV ``service``/``chkconfig`` (logged). No systemctl on purpose."""
-    b = tmp_path / "fakebin"
-    b.mkdir(exist_ok=True)
-    (b / "scp").write_text(
-        '#!/bin/sh\necho "$@" >> %s/scp.log\nfor a; do last="$a"; done\n'
-        'src=""; for a; do prev="$src"; src="$a"; done\ncp "$prev" "${last#*:}"\n' % tmp_path
-    )
     st = tmp_path / "sysv.state"
-    (b / "service").write_text(
-        '#!/bin/sh\necho "service $*" >> %(t)s/sysv.log\ntouch %(s)s\n'
-        'case "$2" in\n status) grep -q "^running $1$" %(s)s;;\n start|restart) echo "running $1" >> %(s)s;;\n'
-        " *) true;;\nesac\n" % {"t": tmp_path, "s": st}
+    stub_bin(
+        tmp_path,
+        {
+            "scp": scp_stub(tmp_path),
+            "service": (
+                f'echo "service $*" >> {tmp_path}/sysv.log\ntouch {st}\n'
+                f'case "$2" in\n status) grep -q "^running $1$" {st};;\n start|restart) echo "running $1" >> {st};;\n'
+                " *) true;;\nesac"
+            ),
+            "chkconfig": (
+                f'touch {st}\nif [ "$1" = --list ]; then\n'
+                f'  if grep -q "^on $2$" {st}; then echo "$2 0:off 1:off 2:on 3:on 4:on 5:on 6:off"; exit 0; fi\n'
+                f'  grep -q "^added $2$" {st} && {{ echo "$2 0:off 1:off 2:off 3:off 4:off 5:off 6:off"; exit 0; }}\n'
+                f'  exit 1\nfi\necho "chkconfig $*" >> {tmp_path}/sysv.log\n'
+                f'if [ "$1" = --add ]; then echo "added $2" >> {st}; exit 0; fi\n'
+                f'if [ "$2" = on ]; then grep -q "^added $1$" {st} || exit 1; echo "on $1" >> {st}; fi'
+            ),
+        },
+        "fakebin",
     )
-    (b / "chkconfig").write_text(
-        '#!/bin/sh\ntouch %(s)s\nif [ "$1" = --list ]; then\n'
-        '  if grep -q "^on $2$" %(s)s; then echo "$2 0:off 1:off 2:on 3:on 4:on 5:on 6:off"; exit 0; fi\n'
-        '  grep -q "^added $2$" %(s)s && { echo "$2 0:off 1:off 2:off 3:off 4:off 5:off 6:off"; exit 0; }\n'
-        '  exit 1\nfi\necho "chkconfig $*" >> %(t)s/sysv.log\n'
-        'if [ "$1" = --add ]; then echo "added $2" >> %(s)s; exit 0; fi\n'
-        'if [ "$2" = on ]; then grep -q "^added $1$" %(s)s || exit 1; echo "on $1" >> %(s)s; fi\n'
-        % {"t": tmp_path, "s": st}
-    )
-    for f in ("scp", "service", "chkconfig"):
-        (b / f).chmod(0o755)
     # A host without systemctl: the dev box's systemctl must not be found first.
-    return {"PATH": "%s:%s" % (b, os.environ["PATH"])}
+    return {"PATH": f"{tmp_path / 'fakebin'}:{os.environ['PATH']}"}
 
 
 def _fake_otel(tmp_path, version, body=None):
-    body = body or (
-        b'#!/bin/sh\n[ "$1" = validate ] && exit 0\n'
-        b'[ "$1" = --version ] && echo otelcol-contrib %s && exit 0\nexit 3\n' % version.encode()
-    )
-    tgz = _release_tar(tmp_path, "otelcol-contrib_%s_linux_amd64.tar.gz" % version, "otelcol-contrib", body)
+    tgz, sha, _ = fake_otel_release(tmp_path, version, body)
     cache = tmp_path / "cache" / "otelcol-contrib" / version
     cache.mkdir(parents=True, exist_ok=True)
     if not (cache / tgz.name).exists():
         shutil.copy(tgz, cache / tgz.name)
-    return hashlib.sha256(tgz.read_bytes()).hexdigest()
+    return sha
 
 
 def _mon_extra(tmp_path, el6_version="8.8.8", default_version="1.1.1"):
@@ -95,7 +84,7 @@ def _mon_extra(tmp_path, el6_version="8.8.8", default_version="1.1.1"):
 def _run_mon(tmp_path, extra=None, check=False, tags=None):
     extra = extra or _mon_extra(tmp_path)
     tasks = [{"ansible.builtin.import_role": {"name": "ppzxc.provisioning.monitoring", "tasks_from": "legacy.yml"}}]
-    return _play(tmp_path, tasks, extra, check=check, tags=tags, path_env=_fakebin(tmp_path))
+    return play(tmp_path, tasks, extra, check=check, tags=tags, path_env=_fakebin(tmp_path))
 
 
 # --------------------------------------------------------------------------
@@ -104,11 +93,13 @@ def _run_mon(tmp_path, extra=None, check=False, tags=None):
 
 
 def test_centos6_shares_the_legacy_file_and_only_its_own_tasks_are_el6_gated():
-    imp = next(t for t in _yaml(MON / "tasks" / "main.yml") if t.get("ansible.builtin.import_tasks") == "legacy.yml")
+    imp = next(
+        t for t in load_yaml(MON / "tasks" / "main.yml") if t.get("ansible.builtin.import_tasks") == "legacy.yml"
+    )
     assert imp["when"] == "host_agents_is_legacy | bool"
     mon = {
         t["name"].split("]")[0] + "]": t.get("when")
-        for t in el7._tasks(MON / "tasks" / "legacy.yml")
+        for t in load_tasks(MON / "tasks" / "legacy.yml")
         if t.get("name", "").startswith("[")
     }
     assert mon["[MON-119]"] == mon["[MON-121]"] == mon["[MON-122]"] == "host_agents_os_path == 'legacy_el6'"
@@ -121,7 +112,7 @@ def test_centos6_shares_the_legacy_file_and_only_its_own_tasks_are_el6_gated():
 
 
 def test_legacy_el6_row_pins_go123_builds_with_checksums_for_both_architectures():
-    v = _yaml(AGENT / "vars" / "main.yml")
+    v = load_yaml(AGENT / "vars" / "main.yml")
     assert v["host_agents_versions"]["legacy_el6"] == {
         "otelcol_contrib": "0.119.0",
         "restic": "0.17.3",
@@ -173,7 +164,7 @@ def _render_init(tmp_path, root):
     extra = _env_vars(tmp_path)
     extra["otelcol_run_as_root"] = root
     out = tmp_path / ("init-root" if root else "init-user")
-    res = _play(
+    res = play(
         tmp_path,
         [{"ansible.builtin.template": {"src": str(MON / "templates" / "otelcol-contrib.init.j2"), "dest": str(out)}}],
         extra,
@@ -193,7 +184,7 @@ def test_init_script_runs_as_root_loads_secrets_and_registers_with_chkconfig(tmp
     modern_sysv = _render_init(tmp_path, False)  # modern non-systemd hosts keep the otelcol user
     assert "exec su -s /bin/sh" in modern_sysv and 'USER="otelcol"' in modern_sysv
     assert (
-        _yaml(MON / "defaults" / "main.yml")["otelcol_run_as_root"]
+        load_yaml(MON / "defaults" / "main.yml")["otelcol_run_as_root"]
         == "{{ host_agents_is_legacy | default(false) | bool }}"
     )
 
@@ -299,7 +290,7 @@ def test_deploy_installs_init_script_enables_with_chkconfig_and_is_idempotent(tm
     log = (tmp_path / "sysv.log").read_text().splitlines()
     assert "chkconfig --add otelcol-contrib" in log and "chkconfig otelcol-contrib on" in log
     assert "service otelcol-contrib restart" in log  # first install restarts through the handler
-    handler = next(h for h in _yaml(MON / "handlers" / "main.yml") if h["name"] == "Restart otelcol-contrib (raw)")
+    handler = next(h for h in load_yaml(MON / "handlers" / "main.yml") if h["name"] == "Restart otelcol-contrib (raw)")
     assert "service otelcol-contrib restart" in handler["ansible.builtin.raw"]
     assert not (tmp_path / "systemctl.log").exists()
     (tmp_path / "sysv.log").unlink()
@@ -332,7 +323,7 @@ def _render_config(tmp_path, os_path):
     extra = _env_vars(tmp_path)
     extra["host_agents_os_path"] = os_path
     out = tmp_path / ("config-%s.yaml" % os_path)
-    res = _play(
+    res = play(
         tmp_path,
         [{"ansible.builtin.template": {"src": str(MON / "templates" / "otelcol-contrib.yaml.j2"), "dest": str(out)}}],
         extra,

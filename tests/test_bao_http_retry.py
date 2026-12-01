@@ -4,11 +4,8 @@ import http.server
 import threading
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parent.parent
 from ansible_collections.ppzxc.provisioning.plugins.module_utils import openbao_http as _bao_http
 
 

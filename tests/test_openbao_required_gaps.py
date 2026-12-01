@@ -2,11 +2,8 @@
 
 각 옵션 조합은 이 필터로 모은 옛 구현과 같은 결과를 내야 한다(wrapper·역할 태스크의 기존 테스트가 통과한다)."""
 
-from pathlib import Path
-
 import pytest
-
-ROOT = Path(__file__).resolve().parent.parent
+from _helpers import ROOT_DIR
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_required import openbao_required_gaps as gaps
 
 REQ = {"inventory/services/rustfs": ["url"], "secrets/assets/+/agents": ["restic_password", "x"]}
@@ -65,6 +62,6 @@ def test_a_bad_option_is_an_error_not_a_silent_pass():
 def test_no_role_keeps_its_own_missing_key_loop():
     import re
 
-    for path in (ROOT / "roles").rglob("*.yml"):
+    for path in (ROOT_DIR / "roles").rglob("*.yml"):
         text = path.read_text(encoding="utf-8")
         assert not re.search(r"for\s+\w+,\s*keys\s+in\s+\w+_openbao_required\.items\(\)", text), str(path)

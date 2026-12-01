@@ -4,11 +4,9 @@ import threading
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parent.parent
+from _helpers import ROOT_DIR
 from ansible_collections.ppzxc.provisioning.plugins.module_utils import openbao_http as _bao_http
 from ansible_collections.ppzxc.provisioning.plugins.module_utils import openbao_reader as _openbao_reader
 
@@ -98,7 +96,7 @@ def test_a_redirect_tells_the_operator_to_point_vault_addr_at_the_active_node(re
 
 @pytest.mark.spec("BAO-004")
 def test_no_module_of_the_collection_uses_the_following_urlopen():
-    for path in (ROOT / "collections/ansible_collections/ppzxc/provisioning/plugins").rglob("*.py"):
+    for path in (ROOT_DIR / "collections/ansible_collections/ppzxc/provisioning/plugins").rglob("*.py"):
         if path.name == "openbao_http.py":  # 공용 열기 자신(설명 글에만 이름이 나온다)
             continue
         assert "urllib.request.urlopen" not in path.read_text(encoding="utf-8"), path

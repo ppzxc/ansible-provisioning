@@ -26,9 +26,9 @@ import sys
 import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
+from _helpers import ROOT_DIR
+
 sys.path.insert(0, str(ROOT_DIR / "scripts"))
 import openbao_validation as ov
 

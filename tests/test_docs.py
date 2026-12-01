@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
+from _helpers import ROOT_DIR
 
-ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8")
-GLOSSARY = (ROOT / "GLOSSARY.md").read_text(encoding="utf-8")
+README = (ROOT_DIR / "README.md").read_text(encoding="utf-8")
+GLOSSARY = (ROOT_DIR / "GLOSSARY.md").read_text(encoding="utf-8")
 
 TEMPLATES = [
     "[에이전트] 수집·백업 에이전트 설치와 설정 (전체)",
@@ -60,7 +59,7 @@ def test_glossary_has_term(term: str) -> None:
 
 
 def test_adr_and_inventory_docs_exist() -> None:
-    adrs = sorted(p.name for p in (ROOT / "docs/adr").glob("*.md"))
+    adrs = sorted(p.name for p in (ROOT_DIR / "docs/adr").glob("*.md"))
     for kw in ("raw-provisioning", "host-agents", "envelope-parsing", "tcp-check", "container-app-telemetry"):
         assert any(kw in a for a in adrs), kw
-    assert (ROOT / "docs/host-agents-deploy-inventory.md").is_file()
+    assert (ROOT_DIR / "docs/host-agents-deploy-inventory.md").is_file()

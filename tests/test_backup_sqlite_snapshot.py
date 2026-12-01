@@ -17,6 +17,7 @@ import sys
 import pytest
 import test_host_agents_inputs as base
 import yaml
+from _helpers import load_tasks
 from test_backup import HOOK, ROLE, _render, _run, _task, _vars, needs_restic
 
 SNAPSHOT = ROLE / "files" / "host-agents-sqlite-snapshot.sh"
@@ -430,12 +431,7 @@ def test_the_snapshot_directory_is_created_before_the_sandboxed_service_needs_it
 
 
 def _flat_tasks(filename):
-    def flat(items):
-        for t in items:
-            yield t
-            yield from flat(t.get("block", []))
-
-    return list(flat(yaml.safe_load((ROLE / "tasks" / filename).read_text(encoding="utf-8"))))
+    return load_tasks(ROLE / "tasks" / filename)
 
 
 def _toolbin(tmp_path, with_sqlite3):

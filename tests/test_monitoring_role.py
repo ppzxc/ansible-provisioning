@@ -6,25 +6,18 @@
 
 import re
 import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import ROLES, ROOT_DIR, flat_tasks, load_tasks
 from test_host_agents_playbook import SECRETS, _clone_host, _inventory, run_entry
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-ROLE = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
+ROLE = ROLES / "monitoring"
 ENTRY = ROOT_DIR / "playbooks" / "host_agents.yml"
 
 
-def _flat(items):
-    for t in items:
-        yield t
-        yield from _flat(t.get("block", []))
-
-
 def _tasks(name):
-    return list(_flat(yaml.safe_load((ROLE / "tasks" / name).read_text(encoding="utf-8"))))
+    return load_tasks(ROLE / "tasks" / name)
 
 
 def _name(t):
@@ -47,7 +40,7 @@ def test_every_otel_block_is_gated_by_enable_otelcol_and_the_modern_path():
 
 @pytest.mark.spec("MON-004-CONF")
 def test_config_is_validated_by_the_new_binary_before_the_symlink_switches():
-    names = [_name(t) for t in _flat(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")))]
+    names = [_name(t) for t in flat_tasks(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")))]
     order = {k: next(i for i, n in enumerate(names) if k in n) for k in ("MON-003", "MON-004-CONF", "MON-054")}
     assert order["MON-003"] < order["MON-004-CONF"] < order["MON-054"]
     conf = next(t for t in _tasks("main.yml") if "MON-004-CONF" in _name(t))["ansible.builtin.template"]["validate"]

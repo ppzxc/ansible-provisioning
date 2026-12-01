@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 import test_raid_status as raid
 import test_time_sync as tsync
+from _helpers import ROOT_DIR
 
-DOC = Path(__file__).resolve().parent.parent / "docs" / "spec" / "host_status_output.md"
+DOC = ROOT_DIR / "docs" / "spec" / "host_status_output.md"
 ROW = re.compile(r"^\| `(\w+)` \| ([^|]+?) \| (.+) \|$")
 
 

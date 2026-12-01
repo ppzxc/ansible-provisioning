@@ -18,12 +18,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import ROOT_DIR, stub_bin
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
 ENTRY = ROOT_DIR / "playbooks" / "host_agents.yml"
 O2, S3 = "o2.example.test", "s3.example.test"
 BEGIN, END = "# BEGIN ppzxc.provisioning service-address-pin", "# END ppzxc.provisioning service-address-pin"
@@ -153,12 +153,17 @@ class Env:
         env = dict(os.environ, CURL_CA_BUNDLE=str(self.ca), ANSIBLE_NOCOLOR="1")
         fake = self.tmp / "fakebin"
         if self.raw:  # every host of a raw run is a CentOS 7 box: the OS probe's cat answers for it
-            fake.mkdir(exist_ok=True)
-            (fake / "cat").write_text(
-                '#!/bin/sh\ncase "$1" in\n /etc/os-release) exit 1;;\n'
-                ' /etc/redhat-release) echo "CentOS Linux release 7.9.2009 (Core)";;\n *) exec /usr/bin/cat "$@";;\nesac\n'
+            stub_bin(
+                self.tmp,
+                {
+                    "cat": (
+                        'case "$1" in\n /etc/os-release) exit 1;;\n'
+                        ' /etc/redhat-release) echo "CentOS Linux release 7.9.2009 (Core)";;\n'
+                        ' *) exec /usr/bin/cat "$@";;\nesac'
+                    )
+                },
+                "fakebin",
             )
-            (fake / "cat").chmod(0o755)
         if fake.exists():
             env["PATH"] = f"{fake}:{env['PATH']}"
         return subprocess.run(
@@ -295,12 +300,9 @@ def test_the_pin_is_not_applied_by_an_unrelated_tag(env):
 
 def fake_curl(env, rc=0):
     """curl on PATH that logs its arguments, then runs the real curl (rc=0) or fails like a refused connection."""
-    b = env.tmp / "fakebin"
-    b.mkdir(exist_ok=True)
     real = subprocess.run(["which", "curl"], capture_output=True, text=True).stdout.strip()
     body = f'exec {real} "$@"' if rc == 0 else f"exit {rc}"
-    (b / "curl").write_text(f'#!/bin/sh\necho "$@" >> {env.tmp}/curl.log\n{body}\n')
-    (b / "curl").chmod(0o755)
+    stub_bin(env.tmp, {"curl": f'echo "$@" >> {env.tmp}/curl.log\n{body}'}, "fakebin")
     return env.tmp / "curl.log"
 
 

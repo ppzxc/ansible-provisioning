@@ -10,13 +10,11 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
-from test_connection_resolution import _stub
+from _helpers import ROOT_DIR, stub_bin
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
 ENTRY = ROOT_DIR / "playbooks" / "host_agents.yml"
 KEY_GLOB = "*_bao_*_key*"
 
@@ -87,9 +85,7 @@ def run_entry(
     ssh_rc=0,
 ):
     """host_agents.yml 다음에 입력 객체를 덤프하는 플레이를 붙여 돌린다. (결과, 호스트별 덤프)."""
-    bindir = tmp_path / "bin"
-    bindir.mkdir(exist_ok=True)
-    _stub(bindir / "ssh", f'printf "%s\\n" "$*" >> "$STUB_SSH_LOG"\nexit {ssh_rc}\n')
+    bindir = stub_bin(tmp_path, {"ssh": f'printf "%s\\n" "$*" >> "$STUB_SSH_LOG"\nexit {ssh_rc}'})
     tmpdir = tmp_path / "tmp"
     tmpdir.mkdir(exist_ok=True)
     wrapper = tmp_path / "wrapper.yml"

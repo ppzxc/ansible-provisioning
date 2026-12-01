@@ -7,17 +7,16 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import ROLES, ROOT_DIR
 from ansible.errors import AnsibleFilterError
 from ansible_collections.ppzxc.provisioning.plugins.filter.host_agents import FilterModule
 
 host_agents_tcpcheck_targets = FilterModule().filters()["host_agents_tcpcheck_targets"]
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-ROLE = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
+ROLE = ROLES / "monitoring"
 
 
 @pytest.mark.spec("MON-229")

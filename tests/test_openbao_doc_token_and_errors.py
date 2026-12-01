@@ -8,12 +8,11 @@
 
 import os
 import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import ROOT_DIR
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
 COLLECTION = ROOT_DIR / "collections/ansible_collections/ppzxc/provisioning"
 
 from ansible_collections.ppzxc.provisioning.plugins.lookup import openbao_doc as doc_lookup

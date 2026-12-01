@@ -9,12 +9,11 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path
 
 import pytest
 import yaml
+from _helpers import ROLES, ROOT_DIR
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
 POLICY = (
     ROOT_DIR
     / "collections"
@@ -26,7 +25,7 @@ POLICY = (
     / "files"
     / "host-key-policy.json"
 )
-ROLE = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "backup"
+ROLE = ROLES / "backup"
 BACKUP_DOC = ROOT_DIR / "docs" / "spec" / "backup.md"
 
 BUCKET = "arn:aws:s3:::${BUCKET}"

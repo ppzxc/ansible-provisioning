@@ -8,14 +8,11 @@ import json
 import re
 import shutil
 import subprocess
-from pathlib import Path
 
-import jinja2
 import pytest
-import yaml
+from _helpers import ROLES, ROOT_DIR, render_monitoring_template
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-MON = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
+MON = ROLES / "monitoring"
 SCRIPT = MON / "files" / "host-agents-time-sync.sh"
 FIXTURES = ROOT_DIR / "tests" / "fixtures" / "time_sync"
 
@@ -287,16 +284,10 @@ def test_the_script_uses_posix_tools_only():
 # --- 배포 템플릿과 태스크 -------------------------------------------------------------------------------------
 
 
-def _render(name):
-    defaults = yaml.safe_load((MON / "defaults" / "main.yml").read_text(encoding="utf-8"))
-    env = jinja2.Environment(loader=jinja2.FileSystemLoader(str(MON / "templates")), undefined=jinja2.StrictUndefined)
-    return env.get_template(name).render(**defaults)
-
-
 def test_cron_runs_every_five_minutes_as_root_with_explicit_paths():
     lines = [
         ln
-        for ln in _render("host-agents-time-sync.cron.j2").splitlines()
+        for ln in render_monitoring_template("host-agents-time-sync.cron.j2").splitlines()
         if ln and not ln.startswith(("#", "SHELL", "PATH"))
     ]
     assert lines == [
@@ -306,7 +297,7 @@ def test_cron_runs_every_five_minutes_as_root_with_explicit_paths():
 
 
 def test_logrotate_rotates_daily_and_recreates_a_root_owned_file():
-    text = _render("host-agents-time-sync.logrotate.j2")
+    text = render_monitoring_template("host-agents-time-sync.logrotate.j2")
     assert text.splitlines()[1] == "/var/log/host-agents/time-sync.jsonl {"
     for directive in ("daily", "rotate 3", "missingok", "notifempty", "compress", "create 0640 root root"):
         assert f"    {directive}" in text

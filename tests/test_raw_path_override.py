@@ -3,13 +3,12 @@
 지정이 있으면 자동 판별보다 우선한다. 시험은 순수 함수와 probe.yml 배선만 본다(원격 호스트 없음).
 """
 
-from pathlib import Path
-
 import pytest
 import yaml
+from _helpers import ROLES
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_probe import apply_raw_override
 
-ROLE = Path(__file__).resolve().parent.parent / "collections/ansible_collections/ppzxc/provisioning/roles/monitoring"
+ROLE = ROLES / "monitoring"
 
 
 @pytest.mark.spec("MON-022")

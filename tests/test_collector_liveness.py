@@ -15,14 +15,13 @@ import shutil
 import signal
 import subprocess
 import time
-from pathlib import Path
 
 import jinja2
 import pytest
 import yaml
+from _helpers import ROLES, ROOT_DIR
 
-ROOT = Path(__file__).resolve().parent.parent
-ROLE = ROOT / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles" / "monitoring"
+ROLE = ROLES / "monitoring"
 
 
 def _pid_alive(pid):
@@ -210,7 +209,7 @@ def _run_handler(tmp_path, os_path, mode, change=True, **fake):
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
-        cwd=ROOT,
+        cwd=ROOT_DIR,
         env=env,
         timeout=180,
     )
@@ -306,7 +305,7 @@ def test_tunables_are_declared_in_role_defaults_and_documented():
         "otelcol_alive_grace_seconds",
     ):
         assert name in defaults, name
-    doc = (ROOT / "docs" / "spec" / "monitoring.md").read_text()
+    doc = (ROOT_DIR / "docs" / "spec" / "monitoring.md").read_text()
     assert all(
         n in doc
         for n in (
