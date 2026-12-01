@@ -1,2 +1,367 @@
 ---
-# 태스크 이름은 [ABC-NNN] 스펙 ID로 시작한다(docs/spec 참고).
+# ==============================================================================
+# Host Agents 백업 (restic + resticprofile, ADR-0006 §2.4~2.5)
+# ==============================================================================
+# 전제: monitoring 롤의 always import(probe.yml, agents_input.yml)가 먼저 실행되어
+# host_agents_os_*, host_agents_inputs, host_agents_secrets가 정의되어 있다(host_agents.yml에서 monitoring이 먼저).
+# 버전·체크섬 표와 설치 경로 상수는 agent_binary 롤(meta 의존성) 한 곳에서만 관리한다(BAK-001). 배포·전환 태스크도 같은 롤의 것을 쓴다.
+- name: "[BAK-001] Assert the shared Host Agents version table (from agent_binary) pins restic and resticprofile"
+  ansible.builtin.assert:
+    that:
+      - host_agents_versions['default'].restic in host_agents_checksums.restic
+      - host_agents_versions['default'].resticprofile in host_agents_checksums.resticprofile
+    quiet: true
+  tags: [always]
+
+- name: "Deliver restic and resticprofile"
+  when:
+    - enable_backup | bool
+    - host_agents_os_path == 'modern'
+  tags: [agents_install, backup]
+  block:
+    - name: "[BAK-003] Deliver pinned restic binary"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: deliver
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _restic_version: "{{ host_agents_versions['default'].restic }}"
+        _deliver_agent: restic
+        _deliver_binary: restic
+        _deliver_version: "{{ _restic_version }}"
+        _deliver_format: bz2
+        _deliver_url: "https://github.com/restic/restic/releases/download/v{{ _restic_version }}/\
+          restic_{{ _restic_version }}_linux_{{ host_agents_os_arch }}.bz2"
+        _deliver_sha256: "{{ host_agents_checksums.restic[_restic_version][host_agents_os_arch] }}"
+
+    - name: "[BAK-004] Deliver pinned resticprofile binary"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: deliver
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _rp_version: "{{ host_agents_versions['default'].resticprofile }}"
+        _deliver_agent: resticprofile
+        _deliver_binary: resticprofile
+        _deliver_version: "{{ _rp_version }}"
+        _deliver_url: "https://github.com/creativeprojects/resticprofile/releases/download/v{{ _rp_version }}/\
+          resticprofile_no_self_update_{{ _rp_version }}_linux_{{ host_agents_os_arch }}.tar.gz"
+        _deliver_sha256: "{{ host_agents_checksums.resticprofile[_rp_version][host_agents_os_arch] }}"
+
+- name: "Apply backup configuration"
+  when: enable_backup | bool
+  tags: [agents_config, backup]
+  block:
+    - name: "[BAK-010] Assert RustFS endpoint and bucket are configured"
+      ansible.builtin.assert:
+        that:
+          - rustfs_endpoint | length > 0
+          - rustfs_endpoint is match('^https?://')
+          - not (rustfs_endpoint is match('.*/$'))
+          # 버킷 이름 규칙은 필터 한 곳(host_agents_valid_bucket)이다: 문자열이 아니거나 줄바꿈이 붙은 이름도 거른다.
+          - rustfs_bucket | ppzxc.provisioning.host_agents_valid_bucket
+        fail_msg: >-
+          {{ inventory_hostname }}: rustfs_endpoint(OpenBao inventory/services/rustfs 또는 Extra variables)나 버킷 이름({{ rustfs_bucket }})이 잘못되었습니다
+          (endpoint: http(s)://host:port, 끝 슬래시 금지 / 버킷: S3 규칙 — 소문자·숫자·점·하이픈 3~63자, 밑줄·대문자 불가).
+        quiet: true
+
+    - name: "[BAK-011] Check which conditional standard backup paths exist"
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ backup_conditional_paths }}"
+      register: _backup_conditional
+      check_mode: false
+      when: host_agents_os_path == 'modern'
+
+    # 버전 행: legacy_el6(CentOS 6)는 Go 1.23 빌드 행, 그 외는 default (monitoring vars의 host_agents_version_row).
+    - name: "[BAK-012] Derive repository, source list, excludes and schedule"
+      ansible.builtin.set_fact:
+        backup_restic_binary: "{{ host_agents_install_root }}/restic/{{ host_agents_versions[host_agents_version_row].restic }}/restic"
+        backup_repository: "{{ backup_repository_override if (backup_repository_override | length > 0) else 's3:' ~ rustfs_endpoint ~ '/' ~ rustfs_bucket }}"
+        backup_sources: >-
+          {{ (host_agents_inputs.backup_paths
+              + (_backup_conditional.results | selectattr('stat.exists') | map(attribute='item') | list)
+              + ([backup_sqlite_snapshot_dir] if (host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0) else [])) | unique | list }}
+        backup_excludes: "{{ (backup_standard_excludes + host_agents_inputs.backup_exclude_paths) | unique | list }}"
+        backup_schedule_offset: "{{ backup_schedule_window_minutes | int | random(seed=inventory_hostname) }}"
+        backup_use_cron: >-
+          {{ host_agents_is_legacy | bool
+          or (host_agents_os_family == 'RedHat' and host_agents_os_major_version == '8')
+          or (ansible_service_mgr | default('systemd')) != 'systemd' }}
+
+    - name: "[BAK-013] Derive the scheduled hour/minute and run command"
+      ansible.builtin.set_fact:
+        backup_schedule_hour: "{{ backup_schedule_start_hour | int + (backup_schedule_offset | int // 60) }}"
+        backup_schedule_minute: "{{ backup_schedule_offset | int % 60 }}"
+        backup_run_command: >-
+          {{ host_agents_bin_dir }}/resticprofile -f yaml -c {{ backup_profile_path }} -n {{ backup_profile_name }} unlock;
+          {{ host_agents_bin_dir }}/resticprofile -f yaml -c {{ backup_profile_path }} -n {{ backup_profile_name }} backup
+
+    # SQLite 스냅샷(#323): 입력이 있는 호스트에서만. sqlite3가 없으면 백업 파일(자격증명·훅·프로파일)을 쓰기 전에 분명한 오류로 멈춘다(스냅샷 단계가 매일 실패하는 것을 막는다).
+    - name: "[BAK-028] Fail before the backup files are written when sqlite3 is missing on a host that uses backup_sqlite_snapshots (read-only probe)"
+      ansible.builtin.shell: |
+        command -v sqlite3 >/dev/null 2>&1 || {
+          echo "{{ inventory_hostname }}: backup_sqlite_snapshots가 설정됐지만 sqlite3 명령이 없습니다 \
+        (SQLite 스냅샷에 필요 — sqlite3 패키지를 설치하거나 입력을 비우세요)" >&2
+          exit 1
+        }
+      changed_when: false
+      check_mode: false
+      when:
+        - host_agents_os_path == 'modern'
+        - host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
+
+    - name: "Deploy backup files (modern path)"
+      when: host_agents_os_path == 'modern'
+      block:
+        - name: "[BAK-020] Ensure restic config directory exists (0700)"
+          ansible.builtin.file:
+            path: "{{ backup_config_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+
+        - name: "[BAK-021] Ensure restic cache directory exists (0700)"
+          ansible.builtin.file:
+            path: "{{ backup_cache_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+
+        - name: "[BAK-022] Deploy restic credentials env file (0600, no_log, no diff)"
+          ansible.builtin.template:
+            src: restic.env.j2
+            dest: "{{ backup_env_path }}"
+            owner: root
+            group: root
+            mode: '0600'
+          no_log: true
+          diff: false
+
+        - name: "[BAK-023] Deploy restic repository password file (0600, no_log, no diff)"
+          ansible.builtin.copy:
+            content: "{{ host_agents_secrets.restic_password }}"
+            dest: "{{ backup_password_path }}"
+            owner: root
+            group: root
+            mode: '0600'
+          no_log: true
+          diff: false
+
+        - name: "[BAK-025] Ensure backup result directories exist (log 0755, state 0755)"
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+          loop:
+            - "{{ backup_log_dir }}"
+            - "{{ backup_state_dir }}"
+
+        - name: "[BAK-026] Deploy the backup result hook (POSIX sh, one JSON line per run)"
+          ansible.builtin.copy:
+            src: host-agents-backup-event.sh
+            dest: "{{ backup_event_script_path }}"
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: "[BAK-027] Deploy logrotate configuration for backup.jsonl"
+          ansible.builtin.template:
+            src: host-agents-backup.logrotate.j2
+            dest: "{{ backup_logrotate_path }}"
+            owner: root
+            group: root
+            mode: '0644'
+
+        - name: "[BAK-029] Deploy the SQLite snapshot script (POSIX sh, run-before hook)"
+          ansible.builtin.copy:
+            src: host-agents-sqlite-snapshot.sh
+            dest: "{{ backup_sqlite_snapshot_script_path }}"
+            owner: root
+            group: root
+            mode: '0755'
+          when: host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
+
+        # /var/backups는 Debian 계열에만 있다. RHEL 계열에는 없어서 서비스 샌드박스(ProtectSystem=strict, `-/var/backups`는 없으면 건너뜀)가 읽기 전용이 되고
+        # 스크립트의 mkdir이 실패한다(host-a 첫 백업). 입력이 있는 호스트에서만 스냅샷 디렉터리(와 없는 부모)를 미리 만든다.
+        - name: "[BAK-032] Ensure the SQLite snapshot directory exists (0700; also creates /var/backups on hosts that lack it)"
+          ansible.builtin.file:
+            path: "{{ backup_sqlite_snapshot_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+          when: host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
+
+        # 새 resticprofile 바이너리로 렌더링본을 검증한 뒤에만 설정이 교체된다(실패 시 기존 설정 불변).
+        - name: "[BAK-024] Deploy resticprofile profile (validated with resticprofile show)"
+          ansible.builtin.template:
+            src: profiles.yaml.j2
+            dest: "{{ backup_profile_path }}"
+            owner: root
+            group: root
+            mode: '0600'
+            # validate가 넘기는 임시 파일은 확장자가 없어 resticprofile이 찾지 못하므로 .yaml 사본으로 검증한다.
+            validate: >-
+              /bin/sh -c 'cp "$1" "$1.yaml" && {{ host_agents_install_root }}/resticprofile/{{ host_agents_versions['default'].resticprofile }}/resticprofile
+              -f yaml -c "$1.yaml" -n {{ backup_profile_name }} show >/dev/null; rc=$?; rm -f "$1.yaml"; exit $rc' sh %s
+
+- name: "Enable backup schedule"
+  when:
+    - enable_backup | bool
+    - host_agents_os_path == 'modern'
+  tags: [agents_install, backup]
+  block:
+    - name: "[BAK-030] Switch restic install symlink to the delivered version"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: switch
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _deliver_binary: restic
+        _deliver_handler: Refresh backup tooling
+
+    - name: "[BAK-031] Switch resticprofile install symlink to the delivered version"
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.agent_binary
+        tasks_from: switch
+        apply:
+          tags: [agents_install, backup]
+      vars:
+        _deliver_binary: resticprofile
+        _deliver_handler: Refresh backup tooling
+
+    - name: "[BAK-040] Deploy backup systemd service"
+      ansible.builtin.template:
+        src: host-agents-backup.service.j2
+        dest: "{{ backup_systemd_unit_dir }}/host-agents-backup.service"
+        owner: root
+        group: root
+        mode: '0644'
+      when: not backup_use_cron | bool
+      notify: Reload systemd for backup units
+
+    - name: "[BAK-041] Deploy backup systemd timer (Persistent=true)"
+      ansible.builtin.template:
+        src: host-agents-backup.timer.j2
+        dest: "{{ backup_systemd_unit_dir }}/host-agents-backup.timer"
+        owner: root
+        group: root
+        mode: '0644'
+      when: not backup_use_cron | bool
+      notify: Reload systemd for backup units
+
+    - name: "[BAK-042] Apply pending systemd reload before enabling the timer"
+      ansible.builtin.meta: flush_handlers
+
+    - name: "[BAK-043] Enable and start the backup timer"
+      ansible.builtin.systemd:
+        name: host-agents-backup.timer
+        enabled: true
+        state: started
+      when:
+        - not backup_use_cron | bool
+        - not ansible_check_mode
+
+    - name: "[BAK-044] Deploy backup cron.d schedule (Rocky 8 and non-systemd hosts)"
+      ansible.builtin.template:
+        src: host-agents-backup.cron.j2
+        dest: "{{ backup_cron_path }}"
+        owner: root
+        group: root
+        mode: '0644'
+      when: backup_use_cron | bool
+
+    - name: "[BAK-045] Remove the cron.d schedule on systemd-timer hosts"
+      ansible.builtin.file:
+        path: "{{ backup_cron_path }}"
+        state: absent
+      when: not backup_use_cron | bool
+
+    # Deploy(태그 없음/agents_install/backup) 한정. agents_config에는 속하지 않으므로 Config 실행은 init하지 않는다.
+    - name: "[BAK-050] Probe whether the restic repository exists (read-only, restic cat config)"
+      ansible.builtin.shell: >-
+        set -a; . {{ backup_env_path | quote }}; set +a; export LC_ALL=C;
+        {{ host_agents_bin_dir }}/resticprofile -f yaml -c {{ backup_profile_path | quote }} -n {{ backup_profile_name }} cat config
+      args:
+        executable: /bin/sh
+      register: _backup_repo_probe
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      no_log: true
+      when:
+        - backup_init_enabled | bool
+        - not ansible_check_mode
+
+    - name: "[BAK-051] Fail when the repository probe errors for a reason other than a missing repository"
+      ansible.builtin.assert:
+        that: >-
+          _backup_repo_probe.rc == 0 or _backup_repo_probe.rc == 10 or
+          'Is there a repository at the following location?' in (_backup_repo_probe.stdout ~ _backup_repo_probe.stderr)
+        fail_msg: "{{ inventory_hostname }}: restic repository probe failed (rc={{ _backup_repo_probe.rc }}) — 저장소 부재가 아닌 오류라 init하지 않습니다."
+        quiet: true
+      when: _backup_repo_probe is not skipped
+
+    - name: "[BAK-052] Initialize the restic repository when it does not exist"
+      ansible.builtin.shell: >-
+        set -a; . {{ backup_env_path | quote }}; set +a;
+        {{ host_agents_bin_dir }}/resticprofile -f yaml -c {{ backup_profile_path | quote }} -n {{ backup_profile_name }} init
+      args:
+        executable: /bin/sh
+      no_log: true
+      changed_when: true
+      when:
+        - _backup_repo_probe is not skipped
+        - _backup_repo_probe.rc != 0
+
+# CentOS 6/7 raw 경로(legacy.yml)는 후속 티켓(#9)이 이 자리에 더한다.
+
+- name: "Emit the inventory registration event"
+  when: enable_backup | bool
+  tags: [agents_install, backup]
+  block:
+    # Deploy 한정(agents_config에 속하지 않음): Config 재적용은 등록 이벤트를 만들지 않는다. 마지막 태스크이므로 앞 단계가 모두 성공해야 등록된다.
+    - name: "[BAK-060] Assert the controller OpenObserve ingestion token exists"
+      ansible.builtin.assert:
+        that:
+          - (host_agents_ingest_auth | default({})).username | default('') | length > 0
+          - (host_agents_ingest_auth | default({})).password | default('') | length > 0
+          - o2_endpoint | length > 0
+        fail_msg: >-
+          {{ inventory_hostname }}: secrets/services/openobserve/ingest의 username·password 또는
+          inventory/services/openobserve의 url이 없어 등록 이벤트를 보낼 수 없습니다.
+        quiet: true
+      no_log: true
+      when:
+        - backup_inventory_event_enabled | bool
+        - not ansible_check_mode
+
+    - name: "[BAK-061] Emit the job=inventory event to backup_logs"
+      ansible.builtin.uri:
+        url: "{{ o2_endpoint }}/api/{{ o2_org }}/backup_logs/_json"
+        method: POST
+        headers:
+          Authorization: "Basic {{ (host_agents_ingest_auth.username ~ ':' ~ host_agents_ingest_auth.password) | b64encode }}"
+        body_format: json
+        body:
+          - job: inventory
+            host: "{{ inventory_hostname }}"
+            deployed_at: "{{ now(utc=true).strftime('%Y-%m-%dT%H:%M:%SZ') }}"
+        status_code: [200, 201]
+        timeout: 10
+        validate_certs: "{{ backup_inventory_validate_certs }}"
+      delegate_to: localhost
+      become: false
+      changed_when: true
+      no_log: true
+      when:
+        - backup_inventory_event_enabled | bool
+        - not ansible_check_mode

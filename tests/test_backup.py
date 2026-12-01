@@ -1,0 +1,566 @@
+"""Backup role (ADR-0006 §2.4~2.5): resticprofile config/schedule, credentials, repo init, result hook, inventory event.
+
+Templates are rendered through a local playbook; the repo probe/init tasks are extracted from the role and executed
+against a real local restic repository. Origin: infra-automation tests/test_backup.py (Repo Maintenance tests are not ported).
+"""
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from typing import ClassVar
+
+import pytest
+import yaml
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+ROLES = ROOT_DIR / "collections" / "ansible_collections" / "ppzxc" / "provisioning" / "roles"
+ROLE = ROLES / "backup"
+AGENT_BINARY = ROLES / "agent_binary"
+
+needs_restic = pytest.mark.skipif(
+    not (shutil.which("restic") and shutil.which("resticprofile")), reason="restic/resticprofile not installed"
+)
+
+
+def _vars(**over):
+    v = yaml.safe_load((AGENT_BINARY / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    v.update(yaml.safe_load((ROLE / "defaults" / "main.yml").read_text(encoding="utf-8")))
+    v.update(yaml.safe_load((AGENT_BINARY / "vars" / "main.yml").read_text(encoding="utf-8")))
+    v.update(
+        {
+            "inventory_hostname": "h1",
+            "backup_restic_binary": "/opt/host-agents/restic/0.19.1/restic",
+            "backup_repository": "s3:https://rustfs.example:9000/backup-prod-h1",
+            "backup_sources": [
+                "/etc",
+                "/var/spool/cron",
+                "/usr/local/bin",
+                "/usr/local/etc",
+                "/usr/local/sbin",
+                "/opt/services",
+            ],
+            "backup_excludes": v["backup_standard_excludes"] + ["/data/tmp"],
+            "backup_schedule_hour": 2,
+            "backup_schedule_minute": 7,
+            "backup_run_command": "/usr/local/bin/resticprofile backup",
+            "host_agents_inputs": {"backup_pre_hooks": ["pg_dump -f /var/backups/db.sql mydb"]},
+            "host_agents_secrets": {
+                "rustfs_access_key": "AKIA-secret",
+                "rustfs_secret_key": "S3-secret",
+                "restic_password": "pw-secret",
+            },
+        }
+    )
+    v.update(over)
+    return v
+
+
+def _run(tmp_path, tasks, vars_, extra_env=None):
+    (tmp_path / "vars.yml").write_text(yaml.safe_dump(vars_))
+    pb = tmp_path / "pb.yml"
+    pb.write_text(
+        yaml.safe_dump(
+            [
+                {
+                    "hosts": "localhost",
+                    "connection": "local",
+                    "gather_facts": False,
+                    "become": False,
+                    "vars_files": [str(tmp_path / "vars.yml")],
+                    "tasks": tasks,
+                }
+            ]
+        )
+    )
+    env = dict(os.environ, **(extra_env or {}))
+    res = subprocess.run(
+        ["ansible-playbook", "-i", "localhost,", str(pb)],
+        capture_output=True,
+        text=True,
+        stdin=subprocess.DEVNULL,
+        cwd=ROOT_DIR,
+        timeout=300,
+        env=env,
+    )
+    return res
+
+
+def _render(tmp_path, name, dest, **over):
+    res = _run(
+        tmp_path,
+        [{"ansible.builtin.template": {"src": str(ROLE / "templates" / name), "dest": str(tmp_path / dest)}}],
+        _vars(**over),
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    return (tmp_path / dest).read_text()
+
+
+def _flat(items):
+    for t in items:
+        yield t
+        yield from _flat(t.get("block", []))
+
+
+def _tasks():
+    return list(_flat(yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8"))))
+
+
+def _task(prefix):
+    return next(t for t in _tasks() if t.get("name", "").startswith(prefix))
+
+
+# --- profile ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.spec("BAK-024")
+def test_profile_has_mandatory_paths_excludes_hooks_and_no_secrets(tmp_path):
+    text = _render(tmp_path, "profiles.yaml.j2", "profiles.yaml", rustfs_ca_file="/etc/ca.pem")
+    prof = yaml.safe_load(text)["default"]
+    for path in ("/etc", "/var/spool/cron", "/usr/local/bin", "/usr/local/etc", "/usr/local/sbin"):
+        assert path in prof["backup"]["source"]
+    assert {"/home/*/.cache", "**/node_modules", "*.tmp", "*.swp", "/etc/restic/password", "/data/tmp"} <= set(
+        prof["backup"]["exclude"]
+    )
+    assert prof["backup"]["exclude-caches"] is True and prof["backup"]["retry-lock"] == "30m"
+    assert prof["backup"]["host"] == "h1"
+    assert prof["backup"]["run-before"][1:] == ["pg_dump -f /var/backups/db.sql mydb"]
+    assert prof["repository"] == "s3:https://rustfs.example:9000/backup-prod-h1" and prof["cacert"] == "/etc/ca.pem"
+    assert prof["password-file"] == "/etc/restic/password"
+    assert not any(s in text for s in ("AKIA-secret", "S3-secret", "pw-secret"))
+
+
+@pytest.mark.spec("BAK-024")
+def test_profile_has_only_the_event_hook_and_no_ca_when_unset(tmp_path):
+    text = _render(tmp_path, "profiles.yaml.j2", "profiles.yaml", host_agents_inputs={"backup_pre_hooks": []})
+    prof = yaml.safe_load(text)["default"]
+    assert prof["backup"]["run-before"] == ["/usr/local/sbin/host-agents-backup-event start"] and "cacert" not in prof
+
+
+@pytest.mark.spec("BAK-024")
+@needs_restic
+def test_validate_wrapper_accepts_good_and_rejects_bad_profiles_given_an_extensionless_temp_file(tmp_path):
+    """Run the role's real `validate:` command line the way the template module does (extensionless temp path)."""
+    restic = tmp_path / "restic"
+    restic.symlink_to(shutil.which("restic"))
+    rp = tmp_path / "resticprofile"
+    rp.symlink_to(shutil.which("resticprofile"))
+    _render(tmp_path, "profiles.yaml.j2", "good.yaml", backup_restic_binary=str(restic))
+    shutil.copy(tmp_path / "good.yaml", tmp_path / "good")
+    (tmp_path / "bad").write_text("default: [")
+    raw = _task("[BAK-024]")["ansible.builtin.template"]["validate"]
+    cmd = raw.replace(
+        "{{ host_agents_install_root }}/resticprofile/{{ host_agents_versions['default'].resticprofile }}/resticprofile",
+        str(rp),
+    )
+    cmd = cmd.replace("{{ backup_profile_name }}", "default")
+    assert "{{" not in cmd
+    ok = subprocess.run(cmd % str(tmp_path / "good"), shell=True, capture_output=True, text=True)
+    bad = subprocess.run(cmd % str(tmp_path / "bad"), shell=True, capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    assert bad.returncode != 0
+    assert not list(tmp_path.glob("*.yaml.yaml")) and not (tmp_path / "good.yaml.yaml").exists()
+
+
+@pytest.mark.spec("BAK-024")
+def test_profile_points_at_the_versioned_restic_binary(tmp_path):
+    prof = yaml.safe_load(_render(tmp_path, "profiles.yaml.j2", "profiles.yaml"))
+    assert prof["global"]["restic-binary"] == "/opt/host-agents/restic/0.19.1/restic"
+
+
+# --- schedule --------------------------------------------------------------------------------------------
+
+
+def _schedule(tmp_path, host):
+    tasks = [t for t in _tasks() if t.get("name", "").startswith(("[BAK-012]", "[BAK-013]"))]
+    tasks = [dict(t, **{}) for t in tasks]
+    for t in tasks:  # stat results / OS facts are inputs of the real run
+        t.pop("when", None)
+    pre = [
+        {
+            "ansible.builtin.set_fact": {
+                "_backup_conditional": {"results": []},
+                "ansible_service_mgr": "systemd",
+                "host_agents_os_path": "modern",
+            }
+        }
+    ]
+    out = tmp_path / "out.json"
+    tasks.append(
+        {
+            "ansible.builtin.copy": {
+                "dest": str(out),
+                "content": "{{ {'h': backup_schedule_hour, 'm': backup_schedule_minute} | to_json }}",
+            }
+        }
+    )
+    vars_ = _vars(
+        inventory_hostname=host,
+        host_agents_os_family="RedHat",
+        host_agents_os_major_version="9",
+        host_agents_inputs={"backup_paths": ["/etc"], "backup_exclude_paths": [], "backup_pre_hooks": []},
+    )
+    res = _run(tmp_path, pre + tasks, vars_)
+    assert res.returncode == 0, res.stdout + res.stderr
+    import json
+
+    return json.loads(out.read_text())
+
+
+@pytest.mark.spec("BAK-013")
+def test_schedule_is_stable_per_host_and_inside_window(tmp_path):
+    seen = set()
+    for host in ("web01", "db02", "host-b", "a", "z9"):
+        r1, r2 = _schedule(tmp_path, host), _schedule(tmp_path, host)
+        assert r1 == r2
+        assert 2 <= r1["h"] <= 3 and 0 <= r1["m"] <= 59
+        seen.add((r1["h"], r1["m"]))
+    assert len(seen) > 1  # actually spread across hosts
+
+
+@pytest.mark.spec("BAK-040")
+@pytest.mark.spec("BAK-041")
+def test_timer_is_persistent_and_service_is_confined(tmp_path):
+    timer = _render(tmp_path, "host-agents-backup.timer.j2", "t")
+    assert "Persistent=true" in timer and "OnCalendar=*-*-* 02:07:00" in timer
+    svc = _render(tmp_path, "host-agents-backup.service.j2", "s")
+    assert (
+        "ProtectSystem=strict" in svc
+        and "ReadWritePaths=/var/cache/restic /var/log/host-agents /var/lib/host-agents -/var/backups\n" in svc
+    )
+    assert "EnvironmentFile=/etc/restic/env" in svc and "User=root" in svc
+
+
+@pytest.mark.spec("BAK-044")
+def test_cron_file_runs_as_root_at_the_seeded_time_and_sources_env(tmp_path):
+    cron = _render(tmp_path, "host-agents-backup.cron.j2", "c", backup_schedule_hour=3, backup_schedule_minute=45)
+    line = next(ln for ln in cron.splitlines() if ln.startswith("45 3 * * * root"))
+    assert "/etc/restic/env" in line and "resticprofile backup" in line
+
+
+@pytest.mark.spec("BAK-013")
+def test_run_command_unlocks_stale_only_then_backs_up():
+    cmd = _task("[BAK-013]")["ansible.builtin.set_fact"]["backup_run_command"]
+    assert "unlock;" in cmd and "--remove-all" not in cmd and cmd.rstrip().endswith("backup")
+    assert "30m" in (ROLE / "templates" / "profiles.yaml.j2").read_text()
+
+
+@pytest.mark.spec("BAK-012")
+def test_cron_scheduler_is_used_only_on_rocky8_or_non_systemd():
+    expr = _task("[BAK-012]")["ansible.builtin.set_fact"]["backup_use_cron"]
+    assert "'8'" in expr and "ansible_service_mgr | default('systemd')" in expr
+
+
+# --- credentials -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.spec("BAK-020")
+@pytest.mark.spec("BAK-022")
+@pytest.mark.spec("BAK-023")
+@pytest.mark.spec("BAK-024")
+def test_credential_tasks_are_private_and_never_diffed():
+    for prefix, mod in (
+        ("[BAK-022]", "ansible.builtin.template"),
+        ("[BAK-023]", "ansible.builtin.copy"),
+        ("[BAK-024]", "ansible.builtin.template"),
+    ):
+        t = _task(prefix)
+        assert t[mod]["mode"] == "0600"
+    for prefix in ("[BAK-022]", "[BAK-023]"):
+        t = _task(prefix)
+        assert t["no_log"] is True and t["diff"] is False
+    assert _task("[BAK-020]")["ansible.builtin.file"]["mode"] == "0700"
+
+
+@pytest.mark.spec("BAK-022")
+def test_env_file_renders_keys_only_in_the_env_file(tmp_path):
+    env = _render(tmp_path, "restic.env.j2", "env", rustfs_region="us-east-1")
+    assert "AWS_ACCESS_KEY_ID='AKIA-secret'" in env and "AWS_DEFAULT_REGION='us-east-1'" in env
+
+
+# --- Deploy vs Config ------------------------------------------------------------------------------------
+
+
+@pytest.mark.spec("BAK-050")
+@pytest.mark.spec("BAK-052")
+def test_repo_init_belongs_to_deploy_tags_only():
+    main = yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8"))
+    for block in main:
+        names = {t.get("name", "")[:9] for t in block.get("block", [])}
+        if names & {"[BAK-050]", "[BAK-052]"}:
+            assert "agents_config" not in block["tags"]
+    cfg = next(b for b in main if b.get("name") == "Apply backup configuration")
+    assert set(cfg["tags"]) == {"agents_config", "backup"}
+    assert not {"[BAK-050]", "[BAK-052]"} & {t["name"][:9] for t in cfg["block"]}
+
+
+def _probe_and_init(tmp_path, repo_exists_first=False):
+    bindir = tmp_path / "bin"
+    bindir.mkdir(exist_ok=True)
+    for tool in ("restic", "resticprofile"):
+        (bindir / tool).unlink(missing_ok=True)
+        (bindir / tool).symlink_to(shutil.which(tool))
+    (tmp_path / "pw").write_text("pw")
+    (tmp_path / "env").write_text("")
+    (tmp_path / "profiles.yaml").write_text(
+        yaml.safe_dump(
+            {"version": "1", "default": {"repository": str(tmp_path / "repo"), "password-file": str(tmp_path / "pw")}}
+        )
+    )
+    tasks = [t for t in _tasks() if t.get("name", "").startswith(("[BAK-050]", "[BAK-051]", "[BAK-052]"))]
+    res = _run(
+        tmp_path,
+        tasks,
+        _vars(
+            host_agents_bin_dir=str(bindir),
+            backup_env_path=str(tmp_path / "env"),
+            backup_profile_path=str(tmp_path / "profiles.yaml"),
+            backup_init_enabled=True,
+        ),
+    )
+    return res
+
+
+@pytest.mark.spec("BAK-050")
+@pytest.mark.spec("BAK-052")
+@needs_restic
+def test_repo_is_initialised_once_and_the_probe_never_reports_changed(tmp_path):
+    first = _probe_and_init(tmp_path)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert (tmp_path / "repo" / "config").exists()
+    assert "changed=1" in first.stdout  # only the init task changed
+    second = _probe_and_init(tmp_path)
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "changed=0" in second.stdout
+
+
+@pytest.mark.spec("BAK-051")
+@needs_restic
+def test_probe_errors_other_than_missing_repo_fail_without_init(tmp_path):
+    (tmp_path / "repo").mkdir()
+    (tmp_path / "repo" / "config").write_text("garbage")  # exists but unreadable with this password
+    res = _probe_and_init(tmp_path)
+    assert res.returncode != 0
+    assert (tmp_path / "repo" / "config").read_text() == "garbage"
+
+
+@pytest.mark.spec("BAK-050")
+def test_init_can_be_disabled_for_environments_without_rustfs():
+    assert "backup_init_enabled | bool" in str(_task("[BAK-050]")["when"])
+
+
+# --- delivery of restic (.bz2) ----------------------------------------------------------------------------
+
+
+def test_version_and_checksum_tables_cover_both_architectures_for_every_agent():
+    consts = yaml.safe_load((AGENT_BINARY / "vars" / "main.yml").read_text(encoding="utf-8"))
+    versions = consts["host_agents_versions"]["default"]
+    assert versions["restic"] == "0.19.1" and versions["resticprofile"] == "0.33.1"
+    for agent, key in (("restic", "restic"), ("resticprofile", "resticprofile")):
+        by_arch = consts["host_agents_checksums"][agent][versions[key]]
+        assert set(by_arch) == {"amd64", "arm64"} and all(len(v) == 64 for v in by_arch.values())
+
+
+# --- observability (Ticket-6) ----------------------------------------------------------------------------
+
+HOOK = ROLE / "files" / "host-agents-backup-event.sh"
+
+
+def _hook(tmp_path, *args, env=None):
+    log, start = tmp_path / "backup.jsonl", tmp_path / "backup.start"
+    full = {
+        "PATH": os.environ["PATH"],
+        "BACKUP_EVENT_LOG": str(log),
+        "BACKUP_EVENT_START_FILE": str(start),
+        **(env or {}),
+    }
+    res = subprocess.run(["/bin/sh", str(HOOK), *args], env=full, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+@pytest.mark.spec("BAK-026")
+def test_hook_emits_one_valid_json_line_with_documented_fields_on_success(tmp_path):
+    _hook(tmp_path, "start")
+    (ev,) = _hook(tmp_path, "finish", "web01", env={"PROFILE_COMMAND": "backup"})
+    assert set(ev) == {"job", "host", "command", "success", "exit_code", "duration", "error", "ts"}
+    assert ev["job"] == "backup" and ev["host"] == "web01" and ev["command"] == "backup"
+    assert ev["success"] is True and ev["exit_code"] == 0 and ev["error"] == ""
+    assert isinstance(ev["duration"], int) and ev["duration"] >= 0
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", ev["ts"])
+    assert not (tmp_path / "backup.start").exists()
+    assert len((tmp_path / "backup.jsonl").read_text().splitlines()) == 1
+
+
+@pytest.mark.spec("BAK-026")
+def test_hook_reports_failures_and_escapes_hostile_error_text_into_a_single_line(tmp_path):
+    err = 'fatal: "bad" \\ path\nsecond line\ttab \x01 한글'
+    (ev,) = _hook(tmp_path, "finish", "h1", env={"ERROR": err, "ERROR_EXIT_CODE": "3"})
+    assert ev["success"] is False and ev["exit_code"] == 3
+    assert '"bad"' in ev["error"] and "\\" in ev["error"] and "\n" not in ev["error"]
+    assert len((tmp_path / "backup.jsonl").read_text().splitlines()) == 1
+
+
+@pytest.mark.spec("BAK-026")
+def test_hook_truncates_long_errors_and_never_fails_the_backup(tmp_path):
+    (ev,) = _hook(tmp_path, "finish", "h1", env={"ERROR": "x" * 5000, "ERROR_EXIT_CODE": "abc"})
+    assert len(ev["error"]) <= 500 and ev["exit_code"] == 1
+    res = subprocess.run(
+        ["/bin/sh", str(HOOK), "finish", "h1"],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ["PATH"], "BACKUP_EVENT_LOG": "/nonexistent/dir/x.jsonl"},
+    )
+    assert res.returncode == 0
+
+
+@pytest.mark.spec("BAK-026")
+def test_hook_uses_posix_tools_only():
+    raw = HOOK.read_text()
+    assert raw.startswith("#!/bin/sh")
+    text = "\n".join(ln for ln in raw.splitlines() if not ln.lstrip().startswith("#"))
+    for banned in ("jq", "python", "perl", "awk -v", "[[", "$'", "echo -e"):
+        assert banned not in text
+    dash = shutil.which("dash")
+    if dash:
+        assert subprocess.run([dash, "-n", str(HOOK)]).returncode == 0
+
+
+@pytest.mark.spec("BAK-024")
+def test_profile_wires_status_file_and_hooks_around_user_hooks(tmp_path):
+    prof = yaml.safe_load(_render(tmp_path, "profiles.yaml.j2", "profiles.yaml"))["default"]
+    assert prof["status-file"] == "/var/lib/host-agents/restic-status.json"
+    before = prof["backup"]["run-before"]
+    assert before[0] == "/usr/local/sbin/host-agents-backup-event start"
+    assert "pg_dump -f /var/backups/db.sql mydb" in before
+    assert prof["backup"]["run-finally"] == ["/usr/local/sbin/host-agents-backup-event finish h1"]
+    bare = yaml.safe_load(
+        _render(tmp_path, "profiles.yaml.j2", "p2.yaml", host_agents_inputs={"backup_pre_hooks": []})
+    )["default"]
+    assert bare["backup"]["run-before"] == ["/usr/local/sbin/host-agents-backup-event start"]
+
+
+@pytest.mark.spec("BAK-027")
+def test_logrotate_config_covers_the_jsonl_file(tmp_path):
+    conf = _render(tmp_path, "host-agents-backup.logrotate.j2", "lr")
+    assert conf.splitlines()[1] == "/var/log/host-agents/backup.jsonl {"
+    for directive in ("weekly", "rotate 8", "missingok", "notifempty", "compress", "create 0640 root root"):
+        assert directive in conf
+    assert _task("[BAK-027]")["ansible.builtin.template"]["dest"] == "{{ backup_logrotate_path }}"
+
+
+@pytest.mark.spec("BAK-040")
+def test_confined_service_may_write_the_result_directories(tmp_path):
+    svc = _render(tmp_path, "host-agents-backup.service.j2", "s")
+    rw = next(ln for ln in svc.splitlines() if ln.startswith("ReadWritePaths="))
+    assert "/var/log/host-agents" in rw and "/var/lib/host-agents" in rw and "/var/cache/restic" in rw
+
+
+@pytest.mark.spec("BAK-026")
+def test_hook_script_deploy_is_executable_root_owned():
+    t = _task("[BAK-026]")["ansible.builtin.copy"]
+    assert t["mode"] == "0755" and t["owner"] == "root" and t["dest"] == "{{ backup_event_script_path }}"
+
+
+@pytest.mark.spec("BAK-061")
+def test_inventory_event_is_deploy_only_and_last():
+    main = yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8"))
+    for block in main:
+        names = [t.get("name", "")[:9] for t in block.get("block", [])]
+        if "[BAK-061]" in names:
+            assert "agents_config" not in block["tags"]
+            assert names[-1] == "[BAK-061]"
+        if block.get("name") == "Apply backup configuration":
+            assert "[BAK-061]" not in names
+
+
+class _O2(BaseHTTPRequestHandler):
+    seen: ClassVar[list] = []
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        _O2.seen.append((self.path, self.headers.get("Authorization"), json.loads(body)))
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"code":200}')
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.mark.spec("BAK-061")
+def test_inventory_event_posts_host_and_deployed_at_to_backup_logs(tmp_path):
+    srv = HTTPServer(("127.0.0.1", 0), _O2)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    _O2.seen.clear()
+    try:
+        tasks = [t for t in _tasks() if t.get("name", "").startswith(("[BAK-060]", "[BAK-061]"))]
+        for t in tasks:
+            t.pop("no_log", None)
+            t.pop("delegate_to", None)
+        res = _run(
+            tmp_path,
+            tasks,
+            _vars(
+                o2_endpoint=f"http://127.0.0.1:{srv.server_port}",
+                o2_org="default",
+                host_agents_ingest_auth={"username": "ctl-user", "password": "ctl-tok"},
+                inventory_hostname="web01",
+            ),
+        )
+    finally:
+        srv.shutdown()
+    assert res.returncode == 0, res.stdout + res.stderr
+    ((path, auth, body),) = _O2.seen
+    assert path == "/api/default/backup_logs/_json"
+    assert auth == "Basic " + base64.b64encode(b"ctl-user:ctl-tok").decode()
+    assert len(body) == 1 and body[0]["job"] == "inventory" and body[0]["host"] == "web01"
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", body[0]["deployed_at"])
+
+
+@pytest.mark.spec("BAK-060")
+def test_inventory_event_requires_the_controller_token():
+    cond = _task("[BAK-060]")["ansible.builtin.assert"]["that"]
+    assert any("host_agents_ingest_auth" in c and "password" in c for c in cond)
+    assert "backup_inventory_event_enabled | bool" in str(_task("[BAK-061]")["when"])
+    assert "not ansible_check_mode" in str(_task("[BAK-061]")["when"])
+
+
+def test_alert_contract_documents_stable_fields_and_every_standard_alert():
+    doc = (ROOT_DIR / "docs" / "spec" / "backup.md").read_text(encoding="utf-8")
+    for field in (
+        "`job`",
+        "`host`",
+        "`command`",
+        "`success`",
+        "`exit_code`",
+        "`duration`",
+        "`error`",
+        "`ts`",
+        "`deployed_at`",
+    ):
+        assert field in doc
+    for alert in (
+        "백업 실패",
+        "백업 누락",
+        "무결성 검사 실패",
+        "유지보수 누락",
+        "수집 중단",
+        "미실행 호스트",
+        "26h",
+        "8일",
+        "15분",
+    ):
+        assert alert in doc
+
+
+@pytest.mark.spec("BAK-012")
+def test_deploy_uses_the_bucket_root_as_the_repository():
+    raw = (ROLE / "tasks" / "main.yml").read_text(encoding="utf-8")
+    assert "rustfs_bucket }}/{{ inventory_hostname" not in raw and "rustfs_bucket ~ '/' ~ inventory_hostname" not in raw
+    assert "'s3:' ~ rustfs_endpoint ~ '/' ~ rustfs_bucket" in raw

@@ -1,0 +1,106 @@
+# backup 롤: 백업 에이전트 현대 경로 (BAK-*)
+
+백업 에이전트(`restic` + `resticprofile`)를 다루는 롤 `ppzxc.provisioning.backup`. 현대 경로(modern: RHEL 8+/Ubuntu)만 갖는다.
+호스트마다 RustFS(S3) 버킷 루트의 전용 repo에 일일 백업을 하고, 설치 끝에 등록 이벤트(`job=inventory`)를 OpenObserve `backup_logs`로 보낸다.
+태스크 파일: `roles/backup/tasks/{main,host_key_policy}.yml`. 후속 티켓이 같은 ID 체계로 이 표에 더한다: CentOS 6/7 raw 경로(`BAK-2xx`, 티켓 #9), Repo Maintenance는 이 저장소로 옮기지 않는다.
+
+## 공용 배포 태스크와 버전 표 (BAK-001)
+
+바이너리 전달·전환은 롤 `ppzxc.provisioning.agent_binary`(`tasks_from: deliver | switch`, `MON-040~056`)의 것을 쓰고, 버전·체크섬 표(`host_agents_versions`,
+`host_agents_checksums`)는 그 롤의 `vars/main.yml` 한 곳에만 있다. backup 롤은 meta 의존성으로 같은 상수를 읽고 자기 표를 갖지 않는다(`BAK-001`이 고정 버전마다 체크섬이 있는지 확인).
+restic은 단일 파일 `.bz2` 릴리스(`_deliver_format: bz2`), resticprofile은 self-update가 없는 빌드 tarball이다.
+
+## 태그와 실행 규칙
+
+- `agents_install`: 바이너리 전달, symlink 전환, 스케줄 활성화, repo 초기화(`BAK-050~052`), 등록 이벤트(`BAK-060·061`). `agents_config`: 자격증명·프로파일·훅·로그 회전 파일만 다시 쓴다.
+  repo 초기화와 등록 이벤트는 `agents_config`에 속하지 않으므로 설정만 재적용하는 실행은 설치·init·이벤트를 하지 않는다. `backup`: 둘 다(백업 에이전트만 설치와 설정).
+- 롤은 `playbooks/host_agents.yml`의 적용 플레이에서 `monitoring` 다음에 돈다(OS 프로브·입력 해석이 `always`로 먼저 끝나 있어야 한다). 수집 단계와 무관하므로
+  Host Agents Backup Only 호스트에도 그대로 적용된다(수집 토큰은 요구하지 않는다).
+- 프로파일은 새 resticprofile 바이너리의 `show`를 통과한 뒤에만 교체된다(`BAK-024`). 스케줄은 systemd timer(`Persistent=true`)이고 Rocky 8과 systemd가 아닌 호스트는 `cron.d`다.
+- 호스트별 repo는 `s3:<rustfs_endpoint>/<rustfs_bucket>`(버킷 루트). 버킷은 호스트(액세스 키)마다 하나이며 규칙 `<rustfs_bucket_prefix>-<inventory_hostname>`(이름 규칙 밖인 호스트는 Asset 문서 `agents.backup.bucket`).
+- 변수 이름은 infra-automation과 같다(ADR-0001): `backup_*`, `rustfs_*`, `o2_*`.
+
+## 백업 표준
+
+| 구분 | 경로 / 값 |
+|---|---|
+| 필수(제외 불가) | `/etc`, `/var/spool/cron`, `/usr/local/bin`, `/usr/local/etc`, `/usr/local/sbin` |
+| 조건부 표준 | `/opt/services` (존재 시, `BAK-011`) |
+| 제외 | `/home/*/.cache`, `**/node_modules`, `*.tmp`, `*.swp`, `/etc/restic/password`, `--exclude-caches` |
+| 주기 | 1일 1회, 02:00–03:59 사이 `inventory_hostname` 시드 고정 분(`BAK-013`). 직전에 `unlock`(오래된 잠금만)하고 `backup` |
+| 보존 정책 | daily 7, weekly 4, monthly 12 — `forget --prune`은 중앙 Repo Maintenance 몫이라 이 롤은 값을 두지 않는다 |
+| 잠금 | `retry-lock: 30m` |
+
+호스트별 입력(Asset 문서 `agents.backup`): `extra_paths`, `exclude_paths`(필수 경로 제외 불가), `pre_hooks`, `sqlite_snapshots`. 시크릿(`restic_password`, RustFS 키)은 OpenBao Secret 문서에서 읽고 `no_log`다.
+
+### SQLite 스냅샷
+
+입력 `backup_sqlite_snapshots`(SQLite 파일 절대 경로 목록)가 있는 호스트만 해당한다. 백업 직전(`run-before`, 시작 이벤트 다음·`pre_hooks` 앞)에 스크립트가 각 파일을 sqlite3 online backup으로
+`/var/backups/host-agents-sqlite/`에 스냅샷으로 만들고 그 디렉터리를 백업한다. 스냅샷이 실패하면 백업 결과도 `success=false`로 남는다. `sqlite3`가 없으면 백업 파일을 쓰기 전에 멈춘다(`BAK-028`).
+RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽기 전용이 되므로 디렉터리를 미리 만든다(`BAK-032`). 입력이 없는 호스트는 프로파일·유닛·파일이 바뀌지 않는다.
+
+### 호스트 키 정책 (`BAK-220`)
+
+호스트 서비스 계정은 `roles/backup/files/host-key-policy.json`의 정책(객체 Get/Put·멀티파트 중단, `locks/*`에 한정한 `s3:DeleteObject`)만 가진다. 이 파일이 단일 출처이고
+`BAK-220`(`tasks/host_key_policy.yml`)과 `tests/test_backup_host_key_policy.py`가 삭제 허용 범위를 지킨다. `forget`/`prune`은 중앙 유지보수 키만 한다.
+
+## 태스크 매트릭스
+
+태스크 이름은 `[ID] 이름`이고 검증은 `tests/`의 `@pytest.mark.spec("ID")`와 1:1이다. 렌더링 결과(`BAK-024` 등)는 골든(`tests/golden/backup/`, `scripts/golden/render_backup.py`)도 본다.
+
+| ID | 태스크 | 검증 |
+|---|---|---|
+| `BAK-001` | `Assert the shared Host Agents version table (from agent_binary) pins restic and resticprofile` | `tests/test_backup_role.py` |
+| `BAK-003` | `Deliver pinned restic binary` | `tests/test_backup_role.py` |
+| `BAK-004` | `Deliver pinned resticprofile binary` | `tests/test_backup_role.py` |
+| `BAK-010` | `Assert RustFS endpoint and bucket are configured` | `tests/test_backup_role.py` |
+| `BAK-011` | `Check which conditional standard backup paths exist` | `tests/test_backup_role.py` |
+| `BAK-012` | `Derive repository, source list, excludes and schedule` | `tests/test_backup.py`, `tests/test_backup_role.py` |
+| `BAK-013` | `Derive the scheduled hour/minute and run command` | `tests/test_backup.py` |
+| `BAK-020` | `Ensure restic config directory exists (0700)` | `tests/test_backup.py` |
+| `BAK-021` | `Ensure restic cache directory exists (0700)` | `tests/test_backup_role.py` |
+| `BAK-022` | `Deploy restic credentials env file (0600, no_log, no diff)` | `tests/test_backup.py` |
+| `BAK-023` | `Deploy restic repository password file (0600, no_log, no diff)` | `tests/test_backup.py` |
+| `BAK-024` | `Deploy resticprofile profile (validated with resticprofile show)` | `tests/test_backup.py`, `tests/test_backup_golden.py` |
+| `BAK-025` | `Ensure backup result directories exist (log 0755, state 0755)` | `tests/test_backup_role.py` |
+| `BAK-026` | `Deploy the backup result hook (POSIX sh, one JSON line per run)` | `tests/test_backup.py` |
+| `BAK-027` | `Deploy logrotate configuration for backup.jsonl` | `tests/test_backup.py` |
+| `BAK-028` | `Fail before the backup files are written when sqlite3 is missing on a host that uses backup_sqlite_snapshots (read-only probe)` | `tests/test_backup_sqlite_snapshot.py` |
+| `BAK-029` | `Deploy the SQLite snapshot script (POSIX sh, run-before hook)` | `tests/test_backup_sqlite_snapshot.py` |
+| `BAK-030` | `Switch restic install symlink to the delivered version` | `tests/test_backup_role.py` |
+| `BAK-031` | `Switch resticprofile install symlink to the delivered version` | `tests/test_backup_role.py` |
+| `BAK-032` | `Ensure the SQLite snapshot directory exists (0700; also creates /var/backups on hosts that lack it)` | `tests/test_backup_sqlite_snapshot.py` |
+| `BAK-040` | `Deploy backup systemd service` | `tests/test_backup.py`, `tests/test_backup_role.py` |
+| `BAK-041` | `Deploy backup systemd timer (Persistent=true)` | `tests/test_backup.py`, `tests/test_backup_role.py` |
+| `BAK-042` | `Apply pending systemd reload before enabling the timer` | `tests/test_backup_role.py` |
+| `BAK-043` | `Enable and start the backup timer` | `tests/test_backup_role.py` |
+| `BAK-044` | `Deploy backup cron.d schedule (Rocky 8 and non-systemd hosts)` | `tests/test_backup.py`, `tests/test_backup_role.py` |
+| `BAK-045` | `Remove the cron.d schedule on systemd-timer hosts` | `tests/test_backup_role.py` |
+| `BAK-050` | `Probe whether the restic repository exists (read-only, restic cat config)` | `tests/test_backup.py` |
+| `BAK-051` | `Fail when the repository probe errors for a reason other than a missing repository` | `tests/test_backup.py` |
+| `BAK-052` | `Initialize the restic repository when it does not exist` | `tests/test_backup.py` |
+| `BAK-060` | `Assert the controller OpenObserve ingestion token exists` | `tests/test_backup.py` |
+| `BAK-061` | `Emit the job=inventory event to backup_logs` | `tests/test_backup.py` |
+| `BAK-220` | `Assert the host key policy allows deletes under locks/ only` | `tests/test_backup_host_key_policy.py` |
+
+> 예약 번호: `BAK-221`·`BAK-222`는 의도적으로 건너뛴 번호이며 태스크가 없다(재사용하지 않는다).
+
+## 백업 관측성 및 알림 계약
+
+호스트는 `resticprofile`의 `run-finally` 훅(`/usr/local/sbin/host-agents-backup-event`)으로 `/var/log/host-agents/backup.jsonl`에 실행마다 한 줄 JSON을 추가하고(`status-file`은
+`/var/lib/host-agents/restic-status.json`), `monitoring`의 otelcol이 읽어 OpenObserve `backup_logs` 스트림(보존 1년)으로 보낸다. 서버 측 알림은 아래 **고정 필드명**만 사용한다.
+
+| 이벤트 | 발생원 | 필드 |
+|---|---|---|
+| `job=backup` | 호스트 훅 | `job`, `host`, `command`(`backup`), `success`(bool), `exit_code`, `duration`(초), `error`(실패 시 마지막 오류 요약, 500자 이하), `ts`(UTC ISO8601) |
+| `job=maintenance` | 중앙 Repo Maintenance(이 저장소 범위 밖) | `job`, `host`, `command`, `success`, `duration`, `error` |
+| `job=inventory` | 설치 끝에 컨트롤러(`BAK-061`, Config 제외) | `job`, `host`, `deployed_at`(UTC ISO8601) |
+
+| 알림 | 조건 |
+|---|---|
+| 백업 실패 | `job=backup` 이고 `success=false` — 즉시 |
+| 백업 누락 | 호스트별 마지막 `job=backup`·`success=true`가 **26h** 초과 |
+| 무결성 검사 실패 | `job=maintenance`, `command=check`, `success=false` |
+| 유지보수 누락 | 호스트별 마지막 `command=check`가 **8일** 초과 |
+| 수집 중단 | 호스트 `hostmetrics` 메트릭 부재 **15분** |
+| 미실행 호스트 | `job=inventory` 등록 후 `job=backup` 이벤트가 없음 |

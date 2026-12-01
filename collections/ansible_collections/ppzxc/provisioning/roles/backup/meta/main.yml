@@ -9,4 +9,5 @@ galaxy_info:
       versions: [all]
     - name: Ubuntu
       versions: [all]
-dependencies: []
+dependencies:
+  - role: ppzxc.provisioning.agent_binary

@@ -42,6 +42,9 @@
     - role: ppzxc.provisioning.monitoring
       become: true
       tags: [otel]
+    - role: ppzxc.provisioning.backup
+      become: true
+      tags: [backup]
 
 # Play 3: 임시 개인키 정리. 성공·실패와 관계없이 지워지도록 callback이 한 번 더 지운다.
 - name: Cleanup the temporary controller credentials
