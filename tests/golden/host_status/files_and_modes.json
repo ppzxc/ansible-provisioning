@@ -1,0 +1,88 @@
+{
+  "modes": {
+    "MON-230": {
+      "group": "root",
+      "mode": "0755",
+      "owner": "root",
+      "state": "directory"
+    },
+    "MON-231": {
+      "group": "root",
+      "mode": "0755",
+      "owner": "root"
+    },
+    "MON-232": {
+      "group": "root",
+      "mode": "0644",
+      "owner": "root"
+    },
+    "MON-233": {
+      "group": "root",
+      "mode": "0644",
+      "owner": "root"
+    },
+    "MON-234": {
+      "state": "absent"
+    },
+    "MON-240": {},
+    "MON-241": {
+      "_raw_group": "{{ host_agents_group }}",
+      "_raw_mode": "0755",
+      "_raw_owner": "{{ host_agents_owner }}"
+    },
+    "MON-242": {
+      "_raw_group": "{{ host_agents_group }}",
+      "_raw_mode": "0644",
+      "_raw_owner": "{{ host_agents_owner }}"
+    },
+    "MON-243": {
+      "_raw_group": "{{ host_agents_group }}",
+      "_raw_mode": "0644",
+      "_raw_owner": "{{ host_agents_owner }}"
+    },
+    "MON-250": {
+      "group": "root",
+      "mode": "0755",
+      "owner": "root",
+      "state": "directory"
+    },
+    "MON-251": {
+      "group": "root",
+      "mode": "0755",
+      "owner": "root"
+    },
+    "MON-252": {
+      "group": "root",
+      "mode": "0644",
+      "owner": "root"
+    },
+    "MON-253": {
+      "group": "root",
+      "mode": "0644",
+      "owner": "root"
+    },
+    "MON-254": {
+      "state": "absent"
+    },
+    "MON-260": {},
+    "MON-261": {
+      "_raw_group": "{{ host_agents_group }}",
+      "_raw_mode": "0755",
+      "_raw_owner": "{{ host_agents_owner }}"
+    },
+    "MON-262": {
+      "_raw_group": "{{ host_agents_group }}",
+      "_raw_mode": "0644",
+      "_raw_owner": "{{ host_agents_owner }}"
+    },
+    "MON-263": {
+      "_raw_group": "{{ host_agents_group }}",
+      "_raw_mode": "0644",
+      "_raw_owner": "{{ host_agents_owner }}"
+    }
+  },
+  "scripts": {
+    "host-agents-raid-status.sh": "92e740462228a2f5d2a8fff744c3a984c7f059c15be719d29b9e5e3b124c8d22",
+    "host-agents-time-sync.sh": "904fb4175e8f166061f7ef555a19ebb90cc52e2c2503ede306f0de34f7bfcd2f"
+  }
+}

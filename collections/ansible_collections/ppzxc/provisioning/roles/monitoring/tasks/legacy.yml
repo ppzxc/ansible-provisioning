@@ -24,11 +24,6 @@
     - host_agents_today | string > host_agents_version_expiry['legacy_el6'] | string
   tags: [always]
 
-- name: Record the monitoring role path for the controller-side template lookups
-  ansible.builtin.set_fact:
-    _monitoring_role_path: "{{ role_path }}"
-  tags: [always]
-
 - name: "Install otelcol on CentOS 6/7"
   tags: [agents_install, otel]
   when: enable_otelcol | default(true) | bool

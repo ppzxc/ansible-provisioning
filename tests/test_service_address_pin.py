@@ -135,7 +135,19 @@ class Env:
         (self.tmp / "inv.yml").write_text(yaml.safe_dump(inv))
         cmd = ["ansible-playbook", "-i", str(self.tmp / "inv.yml"), str(ENTRY), "-e", "target_hosts=servers"]
         # 설치·설정(otel) 단계는 이 머신에 깔지 않게 끈다: 핀과 앞 단계(프로브·입력 해석)만 본다.
-        cmd += ["-e", "ansible_become=false", "-e", "enable_otelcol=false", "-e", "enable_backup=false", *args]
+        cmd += [
+            "-e",
+            "ansible_become=false",
+            "-e",
+            "enable_otelcol=false",
+            "-e",
+            "enable_backup=false",
+            "-e",
+            "enable_raid_status=false",
+            "-e",
+            "enable_time_sync=false",
+            *args,
+        ]
         if tags:
             cmd += ["--tags", tags]
         env = dict(os.environ, CURL_CA_BUNDLE=str(self.ca), ANSIBLE_NOCOLOR="1")
