@@ -171,6 +171,22 @@ def parse_os_probe(stdout: str | None) -> dict[str, Any]:
     }
 
 
+def apply_raw_override(detected: str, major: str, flag: Any) -> str:
+    """인벤토리 `raw_provisioning_path`(참/거짓)가 있으면 자동 판별 경로보다 우선한다(ADR-0005 §2.5).
+
+    비어 있거나 `None`이면 자동 판별을 그대로 쓴다. 거짓이면 modern, 참이면 CentOS 6/7 raw 경로다.
+    참인데 릴리스가 CentOS 6/7이 아니면 짐작하지 않고 ValueError다.
+    """
+    text = "" if flag is None else str(flag).strip().lower()
+    if text in ("", "none"):
+        return detected
+    if text not in ("true", "1", "yes"):
+        return "modern"
+    if major in _LEGACY_PATHS:
+        return _LEGACY_PATHS[major]
+    raise ValueError(f"raw_provisioning_path is true but the release major version {major!r} is not CentOS 6 or 7")
+
+
 # 글리브 의미(문자 클래스·중괄호)를 옮기지 않는 문자와, 수집기에 넘길 따옴표 리터럴을 깨는 문자(따옴표·역슬래시)는 먼저 거부한다.
 _GLOB_UNSUPPORTED = re.compile(r"[\[\]{}\\^\"']")
 
