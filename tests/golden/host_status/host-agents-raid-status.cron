@@ -1,0 +1,4 @@
+# Ansible managed — RAID 상태 수집기 (#335). 읽기 전용이며 결과는 /var/log/host-agents/raid.jsonl에 남는다.
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+*/5 * * * * root RAID_STATUS_LOG=/var/log/host-agents/raid.jsonl RAID_STATUS_LOCK=/var/lib/host-agents/raid-status.lock RAID_STATUS_TIMEOUT=60 /usr/local/sbin/host-agents-raid-status >/dev/null 2>&1
