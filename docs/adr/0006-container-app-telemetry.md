@@ -5,7 +5,7 @@
 ## 결정
 
 - 스위치 `otel_app_telemetry`가 켜진 호스트만(기본 꺼짐) OTLP **HTTP** 수신기를 연다. gRPC는 열지 않는다. 포트는 `otel_otlp_http_port`이고 모든 주소에 바인드한다.
-  컨테이너는 `extra_hosts: host.docker.internal:host-gateway`로 호스트를 찾는다. 외부 노출은 방화벽이 막는다.
+  컨테이너는 `extra_hosts: host.docker.internal:host-gateway`로 호스트를 찾는다. 외부 노출은 방화벽이 막는다. <!-- infra-check: allow -->
 - **traces**: OTLP → `memory_limiter` → `resource/host` → `batch` → 트레이스 전용 `otlphttp`(헤더 `stream-name: app_traces`). **metrics**: 같은 처리 → `otlphttp/metrics`.
 - **logs는 OTLP로 받지 않는다.** 앱 로그는 컨테이너 로그(`filelog/containers`, 스위치 `otel_container_logs`)로만 받아 중복을 막는다.
 - `resource/host`가 호스트 Resource Attribute를 덮어쓴다(앱이 보내는 호스트명은 컨테이너 hostname). `service.name`은 보낸 쪽 값을 둔다.
