@@ -385,7 +385,9 @@ def test_temporary_private_keys_are_removed_when_every_host_fails_after_they_wer
 @pytest.mark.spec("HAG-004")
 def test_connection_and_input_resolution_run_first_even_when_only_a_tag_is_asked_for(tmp_path, fake_openbao):
     inv = _scenario(tmp_path, fake_openbao, "openbao")
-    res, out = run_entry(tmp_path, fake_openbao, inv, target="host-n1", tags="backup")
+    res, out = run_entry(
+        tmp_path, fake_openbao, inv, target="host-n1", tags="backup", extra_vars={"enable_backup": False}
+    )
     assert res.returncode == 0, res.stdout + res.stderr
     assert (tmp_path / "ssh.log").exists()  # 접속 해석(프로브)이 돌았다
     assert out["host-n1"]["inputs"]["errors"] == [] and out["host-n1"]["secrets"] == SECRETS
