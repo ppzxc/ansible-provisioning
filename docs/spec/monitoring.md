@@ -2,7 +2,7 @@
 
 수집 에이전트(`otelcol-contrib`)를 다루는 롤 `ppzxc.provisioning.monitoring`. 현대 경로(modern: RHEL 8+/Ubuntu)의 OS 프로브(`MON-020~029`, `MON-039`),
 입력 해석(`MON-030~038`), 기존 exporter 정리(`MON-011~015`), 설치(`MON-001~003`, `MON-054`, `MON-061`), 설정(`MON-004*`, `MON-060~065`, `MON-068`),
-기동(`MON-005`, `MON-006`, `MON-066`)을 갖는다. CentOS 6/7 raw 경로(`MON-100~122`, `MON-200~216`, 아래 "CentOS 6/7 raw 경로")를 갖는다. 서버 도달성 대상(`MON-227~229`)과 OpenObserve 생존 타이머(`MON-219~226`)를 갖는다(아래 "검사 호스트 기능"). RAID·시각 동기는 후속 티켓이 같은 ID로 이 표에 더한다.
+기동(`MON-005`, `MON-006`, `MON-066`)을 갖는다. CentOS 6/7 raw 경로(`MON-100~122`, `MON-200~216`, 아래 "CentOS 6/7 raw 경로")를 갖는다. 서버 도달성 대상(`MON-227~229`)과 OpenObserve 생존 타이머(`MON-219~226`)를 갖는다(아래 "검사 호스트 기능"). RAID·시각 동기 수집기(`MON-230~263`, 태그 `raid`·`time_sync`)와 그 출력 필드 고정 표(`MON-270~271`, [host_status_output.md](host_status_output.md))를 갖는다.
 태스크 파일: `roles/monitoring/tasks/{main,probe,agents_input}.yml`. 규칙 구현: `plugins/module_utils/host_agents_{inputs,probe}.py`(필터 `ppzxc.provisioning.host_agents_*`).
 
 ## 공용 배포 태스크 (`roles/agent_binary`)
@@ -195,3 +195,23 @@ python3가 없는 CentOS 6/7(`legacy_el6`, `legacy_el7`)은 AnsiballZ 모듈을 
 | `MON-227` | `Read the Endpoint document of every server from OpenBao (inventory/assets/<ns>/endpoints)` | `ansible.builtin.set_fact` | 읽기 전용. `check_mode: false`, 검사 호스트만 |
 | `MON-228` | `Assert OpenBao answered every server Endpoint lookup` | `ansible.builtin.assert` | 순수 검사. 조회 실패(403 등)는 문서 경로·상태 코드와 함께 중단, 문서 없음은 통과 |
 | `MON-229` | `Build the server reachability targets (address:port) from the ssh Endpoints` | `ansible.builtin.set_fact` | 순수 함수. 로스터 순서, 문서 없는 호스트는 경고와 함께 제외 |
+| `MON-230` | `Ensure the Host Agents result and state directories exist (0755)` | `ansible.builtin.file` | `0755`, root, modern. 결과·상태 디렉터리 |
+| `MON-231` | `Deploy the RAID status collector script (POSIX sh, read-only)` | `ansible.builtin.copy` | `0755`, root. 읽기 전용 POSIX sh 스크립트(해시는 골든과 같다) |
+| `MON-232` | `Deploy logrotate configuration for raid.jsonl` | `ansible.builtin.template` | `0644`, root. 매일 회전, `create 0640 root root` |
+| `MON-233` | `Deploy the RAID status cron.d schedule` | `ansible.builtin.template` | `0644`, root. 5분 주기 cron.d |
+| `MON-234` | `Remove the RAID status cron.d schedule when the collector is disabled` | `ansible.builtin.file` | `enable_raid_status: false`이면 cron.d 파일 삭제(수집 중단) |
+| `MON-240` | `Ensure the Host Agents result and state directories exist (raw, 0755)` | `ansible.builtin.raw` | legacy_el6, legacy_el7. `raw_dir_cmd` sentinel (`0755`) |
+| `MON-241` | `Deploy the RAID status collector script (raw, POSIX sh, read-only)` | `ansible.builtin.import_role (raw_provisioning)` | legacy. sentinel, `0755` |
+| `MON-242` | `Deploy logrotate configuration for raid.jsonl (raw)` | `ansible.builtin.import_role (raw_provisioning)` | legacy. sentinel, `0644` |
+| `MON-243` | `Deploy the RAID status cron.d schedule (raw)` | `ansible.builtin.import_role (raw_provisioning)` | legacy. sentinel, `0644` |
+| `MON-250` | `Ensure the Host Agents result directory exists (0755)` | `ansible.builtin.file` | `0755`, root, modern. 결과 디렉터리 |
+| `MON-251` | `Deploy the time sync collector script (POSIX sh, read-only)` | `ansible.builtin.copy` | `0755`, root. 읽기 전용 POSIX sh 스크립트 |
+| `MON-252` | `Deploy logrotate configuration for time-sync.jsonl` | `ansible.builtin.template` | `0644`, root. 매일 회전 |
+| `MON-253` | `Deploy the time sync cron.d schedule` | `ansible.builtin.template` | `0644`, root. 5분 주기 cron.d |
+| `MON-254` | `Remove the time sync cron.d schedule when the collector is disabled` | `ansible.builtin.file` | `enable_time_sync: false`이면 cron.d 파일 삭제 |
+| `MON-260` | `Ensure the Host Agents result directory exists (raw, 0755)` | `ansible.builtin.raw` | legacy. `raw_dir_cmd` sentinel (`0755`) |
+| `MON-261` | `Deploy the time sync collector script (raw, POSIX sh, read-only)` | `ansible.builtin.import_role (raw_provisioning)` | legacy. sentinel, `0755` |
+| `MON-262` | `Deploy logrotate configuration for time-sync.jsonl (raw)` | `ansible.builtin.import_role (raw_provisioning)` | legacy. sentinel, `0644` |
+| `MON-263` | `Deploy the time sync cron.d schedule (raw)` | `ansible.builtin.import_role (raw_provisioning)` | legacy. sentinel, `0644` |
+| `MON-270` | RAID 수집기 출력 필드는 [host_status_output.md](host_status_output.md)의 고정 표와 같다 | `tests/test_host_status_output_table.py` |
+| `MON-271` | 시각 동기 수집기 출력 필드는 [host_status_output.md](host_status_output.md)의 고정 표와 같다 | `tests/test_host_status_output_table.py` |
