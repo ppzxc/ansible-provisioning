@@ -52,20 +52,17 @@ ignore = [
   "PLR2004", # 테스트의 기대값 리터럴
   "E501",    # 줄 길이는 ruff format이 코드에 맞춘다. 한글 주석은 칸 수를 2배로 세어 120을 쉽게 넘는다
   "PLR0913", # 필터 어댑터는 Ansible 인자 순서를 그대로 받는다
-  "RUF001",  # 한국어 문장 부호(·, —)
-  "RUF002",
-  "RUF003",
 ]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["PLC0415", "E402"]
 # infra-automation에서 옮긴 시험·하네스·검증 코어는 원본 스타일을 둔다(동작은 시험이 고정한다). 새로 쓰는 코드는 전부 규칙을 따른다.
 # shortcut: 옮긴 파일의 서식 규칙만 끈다. 그 파일을 크게 고칠 때 규칙을 켜고 고친다.
-"scripts/openbao_validation.py" = ["E501", "UP031", "B905", "RUF005", "PLR0912", "PLR0911", "PLR0917", "SIM102", "PLW0108"]
-"tests/test_*.py" = ["E731", "E741", "E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
-"collections/ansible_collections/ppzxc/provisioning/plugins/module_utils/raw_provisioning.py" = ["UP031", "UP032", "RUF005", "PLR0917", "PLR0912", "E731", "B904", "I001"]
-"tests/conftest.py" = ["E501", "E741", "SIM102", "PLR0912", "B905"]
-"tests/openbao_fake.py" = ["E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
+"scripts/openbao_validation.py" = ["UP031", "B905", "RUF005", "PLR0912"]
+"tests/test_*.py" = ["E731", "E741", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "PLR0917", "B905"]
+"collections/ansible_collections/ppzxc/provisioning/plugins/module_utils/raw_provisioning.py" = ["UP031", "UP032", "RUF005", "PLR0917", "PLR0912", "B904"]
+"tests/conftest.py" = ["SIM102", "PLR0912", "B905"]
+"tests/openbao_fake.py" = ["RUF059", "PLR0912", "PLR0911"]
 
 [tool.mypy]
 python_version = "3.12"
