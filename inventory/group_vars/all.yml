@@ -1,3 +1,4 @@
 ---
 # 모든 용도 공통 변수. 용도별 변수는 group_vars/<그룹>.yml, 호스트별은 host_vars/<호스트>.yml.
-# 변수 이름공간: provisioning_<롤>_* (예: provisioning_otelcol_version).
+# Host Agents 변수는 infra-automation과 같은 이름(otel_*, host_agents_*, monitoring_*, backup_*)을 쓴다(ADR-0001).
+# 입력 출처: host_agents_openbao 블록이 없으면 host_agents_local_docs(로컬), 있으면 OpenBao. 시크릿은 환경 변수·vault로만 준다.

@@ -43,6 +43,7 @@ def _vars(fake, **extra):
 # --- 토큰 만료 복구 ---------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.spec("BAO-002")
 def test_an_expired_shared_token_is_replaced_by_one_fresh_login_and_the_read_is_repeated(fake_openbao, shown):
     reader = Reader(_vars(fake_openbao, _vault_token="expired-token"))
     assert reader.read("inventory/assets/host-a")["type"] == "server"
@@ -51,6 +52,7 @@ def test_an_expired_shared_token_is_replaced_by_one_fresh_login_and_the_read_is_
     assert shown == []  # 복구된 403은 운영자에게 보이지 않는다
 
 
+@pytest.mark.spec("BAO-002")
 def test_the_renewed_token_serves_the_later_reads_of_the_same_reader(fake_openbao):
     reader = Reader(_vars(fake_openbao, _vault_token="expired-token"))
     reader.read("inventory/assets/host-a")
@@ -59,6 +61,7 @@ def test_the_renewed_token_serves_the_later_reads_of_the_same_reader(fake_openba
     assert [r.token for r in fake_openbao.reads()] == ["expired-token", "approle-issued", "approle-issued"]
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_policy_denial_is_not_hidden_by_the_retry_it_logs_in_once_and_fails_with_the_status(fake_openbao, shown):
     fake_openbao.deny("secrets", "automation/ssh")
     reader = Reader(_vars(fake_openbao, _vault_token="approle-issued"))
@@ -68,6 +71,7 @@ def test_a_policy_denial_is_not_hidden_by_the_retry_it_logs_in_once_and_fails_wi
     assert len(shown) == 1 and "secrets/automation/ssh" in shown[0] and "403" in shown[0]
 
 
+@pytest.mark.spec("BAO-002")
 def test_when_the_renewal_login_fails_the_original_denied_document_is_still_named(fake_openbao, shown):
     fake_openbao.approle = False
     fake_openbao.raw("POST", "/v1/auth/approle/login", {"errors": ["denied"]}, status=400)
@@ -78,6 +82,7 @@ def test_when_the_renewal_login_fails_the_original_denied_document_is_still_name
     assert any("inventory/assets/host-a" in line and "403" in line for line in shown)
 
 
+@pytest.mark.spec("BAO-002")
 def test_denied_documents_do_not_add_logins_after_the_one_renewal(fake_openbao):
     fake_openbao.deny("secrets", "automation/ssh")
     fake_openbao.deny("secrets", "services/openobserve/ingest")
@@ -87,6 +92,7 @@ def test_denied_documents_do_not_add_logins_after_the_one_renewal(fake_openbao):
     assert len(fake_openbao.logins()) == 1
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_fresh_login_that_is_denied_is_not_retried(fake_openbao):
     fake_openbao.deny("secrets", "automation/ssh")
     with pytest.raises(OpenBaoError):
@@ -94,6 +100,7 @@ def test_a_fresh_login_that_is_denied_is_not_retried(fake_openbao):
     assert len(fake_openbao.logins()) == 1 and len(fake_openbao.reads()) == 1
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_shared_token_without_approle_credentials_cannot_renew_and_fails(fake_openbao, shown):
     reader = Reader({"vault_addr": fake_openbao.url, "_vault_token": "expired-token"})
     with pytest.raises(OpenBaoError, match="403"):
@@ -105,6 +112,7 @@ def test_a_shared_token_without_approle_credentials_cannot_renew_and_fails(fake_
 # --- 실패 사유 표시 ---------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.spec("BAO-005")
 def test_failures_are_shown_with_the_document_path_and_status_only(fake_openbao, shown):
     fake_openbao.deny("inventory", "assets/host-a")
     with pytest.raises(OpenBaoError):
@@ -115,6 +123,7 @@ def test_failures_are_shown_with_the_document_path_and_status_only(fake_openbao,
         assert secret not in line
 
 
+@pytest.mark.spec("BAO-005")
 def test_connection_errors_are_shown_too(shown):
     with pytest.raises(OpenBaoError, match="접속 실패"):
         Reader({"vault_addr": "http://127.0.0.1:1", "vault_role_id": "r", "vault_secret_id": "s"}).read(
@@ -123,23 +132,27 @@ def test_connection_errors_are_shown_too(shown):
     assert len(shown) == 1 and "접속 실패" in shown[0]
 
 
+@pytest.mark.spec("BAO-001")
 def test_a_missing_required_document_is_shown(fake_openbao, shown):
     with pytest.raises(OpenBaoError, match="host-z"):
         Reader(_vars(fake_openbao)).read("inventory/assets/host-z")
     assert len(shown) == 1 and "inventory/assets/host-z" in shown[0]
 
 
+@pytest.mark.spec("BAO-005")
 def test_an_optional_missing_document_shows_nothing(fake_openbao, shown):
     assert Reader(_vars(fake_openbao)).read("inventory/assets/host-z", required=False) == {}
     assert shown == []
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_missing_login_credential_is_shown(shown):
     with pytest.raises(OpenBaoError, match="인증 정보"):
         Reader({"vault_addr": "http://127.0.0.1:1"}).read("inventory/assets/host-a")
     assert len(shown) == 1
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_process_login_is_preferred_over_the_stale_shared_token_so_the_403_is_not_repeated(fake_openbao):
     first = Reader(_vars(fake_openbao, _vault_token="expired-token"))
     first.read("inventory/assets/host-a")  # 403 뒤 재로그인(캐시에 새 토큰)
@@ -165,6 +178,7 @@ def test_every_lookup_loads_by_fqcn_and_shares_the_one_reader_module():
     assert doc_lookup.core.Reader is Reader and ohc.Reader is Reader and oc.Reader is Reader
 
 
+@pytest.mark.spec("BAO-005")
 def test_a_denied_login_is_shown_once(fake_openbao, shown):
     fake_openbao.approle = False
     fake_openbao.raw("POST", "/v1/auth/approle/login", {"errors": ["denied"]}, status=403)
@@ -173,6 +187,7 @@ def test_a_denied_login_is_shown_once(fake_openbao, shown):
     assert len(shown) == 1 and "로그인" in shown[0]
 
 
+@pytest.mark.spec("BAO-001")
 def test_a_reader_reads_each_document_over_http_once(fake_openbao):
     reader = Reader(_vars(fake_openbao))
     assert reader.read("inventory/assets/host-a") == reader.read("inventory/assets/host-a")
@@ -181,6 +196,7 @@ def test_a_reader_reads_each_document_over_http_once(fake_openbao):
     assert [r.doc for r in fake_openbao.reads()] == ["assets/host-a", "assets/host-z", "assets/host-z"]
 
 
+@pytest.mark.spec("BAO-001")
 def test_a_caller_that_changes_a_returned_document_does_not_change_later_reads(fake_openbao):
     reader = Reader(_vars(fake_openbao))
     first = reader.read("inventory/assets/host-a")
@@ -190,6 +206,7 @@ def test_a_caller_that_changes_a_returned_document_does_not_change_later_reads(f
     assert again["access"] != "mutated" and "description" in again
 
 
+@pytest.mark.spec("BAO-005")
 def test_connection_resolution_failures_are_shown_with_the_reason_and_no_secret(fake_openbao, shown, monkeypatch):
     lines = []
     monkeypatch.setattr(ohc.display, "error", lambda msg, *a, **k: lines.append(msg))
@@ -200,6 +217,7 @@ def test_connection_resolution_failures_are_shown_with_the_reason_and_no_secret(
     assert len(lines) == 1 and "선호 순서" in lines[0] and "fake-secret" not in lines[0]
 
 
+@pytest.mark.spec("BAO-005")
 def test_quiet_lookups_show_nothing_and_do_not_leak_into_the_next_lookup(fake_openbao, shown):
     lookup = doc_lookup.LookupModule()
     lookup._templar = None
@@ -212,6 +230,7 @@ def test_quiet_lookups_show_nothing_and_do_not_leak_into_the_next_lookup(fake_op
     assert len(shown) == 1
 
 
+@pytest.mark.spec("BAO-005")
 def test_quiet_failures_are_still_available_at_verbose_level(fake_openbao, monkeypatch):
     lines = []
     monkeypatch.setattr(openbao_doc.display, "vv", lambda msg, *a, **k: lines.append(msg))
@@ -223,6 +242,7 @@ def test_quiet_failures_are_still_available_at_verbose_level(fake_openbao, monke
     assert len(lines) == 1 and "inventory/assets/host-a" in lines[0] and "403" in lines[0]
 
 
+@pytest.mark.spec("BAO-005")
 def test_every_tolerant_openbao_doc_call_in_the_roles_is_quiet():
     """errors='ignore'·'warn' 호출은 quiet=true를 함께 준다(이중 ERROR 줄 방지). 기본 strict 호출에는 quiet이 없다."""
     import re
@@ -233,6 +253,7 @@ def test_every_tolerant_openbao_doc_call_in_the_roles_is_quiet():
             assert tolerant == ("quiet=true" in call), (str(path), call)
 
 
+@pytest.mark.spec("BAO-005")
 def test_a_no_log_task_still_tells_the_operator_why_it_failed(fake_openbao, tmp_path):
     """실제 ansible-playbook: no_log 태스크의 결과는 가려지지만 실패 사유(경로·상태)는 출력에 남고 비밀은 없다."""
     fake_openbao.deny("secrets", "automation/ssh")

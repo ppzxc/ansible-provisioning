@@ -62,8 +62,8 @@ ignore = [
 # infra-automation에서 옮긴 시험·하네스·검증 코어는 원본 스타일을 둔다(동작은 시험이 고정한다). 새로 쓰는 코드는 전부 규칙을 따른다.
 # shortcut: 옮긴 파일의 서식 규칙만 끈다. 그 파일을 크게 고칠 때 규칙을 켜고 고친다.
 "scripts/openbao_validation.py" = ["E501", "UP031", "B905", "RUF005", "PLR0912", "PLR0911", "PLR0917", "SIM102", "PLW0108"]
-"tests/test_*.py" = ["E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
-"tests/conftest.py" = ["E501", "SIM102", "PLR0912", "B905"]
+"tests/test_*.py" = ["E741", "E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
+"tests/conftest.py" = ["E501", "E741", "SIM102", "PLR0912", "B905"]
 "tests/openbao_fake.py" = ["E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
 
 [tool.mypy]

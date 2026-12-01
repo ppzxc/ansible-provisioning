@@ -1,0 +1,46 @@
+---
+# Host Agents 내부 고정 상수(ADR-0006) — 외부에서 덮어쓸 수 없다. 입력 해석(agents_input.yml)이 쓰는 것만 있다.
+
+# security_logs 스트림으로 라우팅되는 경로. Asset 문서 agents.otel.exclude_logs로 제외할 수 없다.
+otel_security_log_paths:
+  - /var/log/secure
+  - /var/log/auth.log
+  - /var/log/audit/audit.log
+  - /var/log/sudo.log
+  - /var/log/fail2ban.log
+  - /var/log/firewalld
+
+# 표준 수집 경로별 OTel service.name (ADR-0006 §2.3). otel_system_logs의 모든 항목이 여기 있어야 한다
+# (tests/test_host_agents_playbook.py가 강제). 없는 경로는 스트림 이름(security/system/app)으로 보고된다.
+otel_log_services:
+  /var/log/messages: syslog
+  /var/log/syslog: syslog
+  /var/log/secure: auth
+  /var/log/auth.log: auth
+  /var/log/sudo.log: sudo
+  /var/log/audit/audit.log: audit
+  /var/log/cron*: cron
+  /var/log/fail2ban.log: fail2ban
+  /var/log/firewalld: firewalld
+  /var/log/dnf.log: package-manager
+  /var/log/yum.log: package-manager
+  /var/log/dpkg.log: package-manager
+  /var/log/boot.log: boot
+  /var/log/kern.log: kernel
+# ISMS 2.9.3 필수 백업 경로. Asset 문서 agents.backup.exclude_paths로 제외할 수 없다.
+# (roles/backup이 소비하며, 입력 검증은 monitoring이 먼저 실행되므로 여기서 함께 수행한다.)
+host_agents_backup_mandatory_paths:
+  - /etc
+  - /var/spool/cron
+  - /usr/local/bin
+  - /usr/local/etc
+  - /usr/local/sbin
+
+# 이 롤이 읽는 OpenBao 문서 패턴과 필수 키. 입력 검증 assert(MON-031)와 시험이 같은 선언을 쓴다.
+# 필수 키가 없는 선택 문서는 []다. ingest_token은 otelcol을 설치하는 호스트에서만 필요해 입력 검증기(host_agents_resolve_inputs)가 따로 본다.
+# 출처가 로컬 인벤토리 변수(host_agents_local_docs)여도 같은 패턴 이름을 키로 쓴다.
+monitoring_openbao_required:
+  "inventory/assets/+": [description]
+  "secrets/assets/+/agents": [rustfs_access_key, rustfs_secret_key, restic_password]
+  "inventory/services/openobserve": [url]
+  "inventory/services/rustfs": [url]

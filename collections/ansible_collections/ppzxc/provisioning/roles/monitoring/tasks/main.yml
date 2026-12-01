@@ -1,2 +1,6 @@
 ---
-# 태스크 이름은 [ABC-NNN] 스펙 ID로 시작한다(docs/spec 참고).
+# monitoring 롤. 이 단계는 Host Agents 입력 해석만 한다(설치·설정 태스크는 후속 티켓이 더한다).
+# tags: [always] — --tags agents_config / backup 실행에서도 입력 해석이 먼저 돌아야 한다.
+- name: Resolve and validate the Host Agents inputs
+  ansible.builtin.import_tasks: agents_input.yml
+  tags: [always]

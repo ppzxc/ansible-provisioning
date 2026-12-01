@@ -45,6 +45,7 @@ def _url(srv):
     return "http://localhost:%d/v1/x" % srv.server_address[1]
 
 
+@pytest.mark.spec("BAO-004")
 def test_429_is_retried_until_success(server, monkeypatch):
     waits = []
     monkeypatch.setattr(_bao_http.time, "sleep", waits.append)
@@ -54,6 +55,7 @@ def test_429_is_retried_until_success(server, monkeypatch):
     assert server.hits == 4 and len(waits) == 3
 
 
+@pytest.mark.spec("BAO-004")
 def test_retry_wait_follows_retry_after_but_is_capped(server, monkeypatch):
     waits = []
     monkeypatch.setattr(_bao_http.time, "sleep", waits.append)
@@ -63,6 +65,7 @@ def test_retry_wait_follows_retry_after_but_is_capped(server, monkeypatch):
     assert waits == [_bao_http.MAX_WAIT_429]
 
 
+@pytest.mark.spec("BAO-004")
 def test_gives_up_after_the_limit_and_raises_the_429(server, monkeypatch):
     monkeypatch.setattr(_bao_http.time, "sleep", lambda s: None)
     server.fail_times = 10**6
@@ -71,6 +74,7 @@ def test_gives_up_after_the_limit_and_raises_the_429(server, monkeypatch):
     assert exc.value.code == 429 and server.hits == _bao_http.RETRIES_429 + 1
 
 
+@pytest.mark.spec("BAO-004")
 def test_other_errors_are_not_retried(server, monkeypatch):
     monkeypatch.setattr(_bao_http.time, "sleep", lambda s: pytest.fail("재시도하면 안 된다"))
     with pytest.raises(urllib.error.HTTPError) as exc:

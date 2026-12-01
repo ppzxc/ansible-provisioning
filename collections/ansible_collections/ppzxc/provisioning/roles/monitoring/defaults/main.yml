@@ -1,2 +1,23 @@
 ---
-# monitoring 롤 변수 기본값(이름공간은 ADR-0001).
+# monitoring 롤 변수 기본값. 변수 이름은 infra-automation과 같다(ADR-0001).
+
+# Host Agents Backup Only(인벤토리 그룹 host_agents_backup_only) 호스트는 otelcol을 설치·설정하지 않고 백업만 받는다.
+# 그룹 소속에서 파생한다 — Semaphore Static 인벤토리에는 저장소 inventory/group_vars가 적용되지 않는다.
+enable_otelcol: "{{ 'host_agents_backup_only' not in group_names }}"
+
+# 표준 수집 목록. 이 중 vars의 otel_security_log_paths에 속한 경로는 security_logs 스트림으로 라우팅된다.
+otel_system_logs:
+  - /var/log/messages
+  - /var/log/syslog
+  - /var/log/secure
+  - /var/log/auth.log
+  - /var/log/sudo.log
+  - /var/log/audit/audit.log
+  - /var/log/cron*
+  - /var/log/fail2ban.log
+  - /var/log/dnf.log
+  - /var/log/yum.log
+  - /var/log/dpkg.log
+  - /var/log/firewalld
+  - /var/log/boot.log
+  - /var/log/kern.log

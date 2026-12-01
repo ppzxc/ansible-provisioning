@@ -12,6 +12,7 @@ from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_require
 REQ = {"inventory/services/rustfs": ["url"], "secrets/assets/+/agents": ["restic_password", "x"]}
 
 
+@pytest.mark.spec("BAO-015")
 def test_scope_required_reports_unread_documents_key_by_key_and_none_empty_counts_none_and_empty():
     docs = {"secrets/assets/+/agents": {"restic_password": "", "x": None}}
     assert gaps(docs, REQ) == [
@@ -21,11 +22,13 @@ def test_scope_required_reports_unread_documents_key_by_key_and_none_empty_count
     ]
 
 
+@pytest.mark.spec("BAO-015")
 def test_host_substitution_and_plus_skipping():
     assert gaps({}, REQ, host="host-a", skip_plus=False)[1] == "secrets/assets/host-a/agents.restic_password"
     assert gaps({}, REQ, skip_plus=True) == ["inventory/services/rustfs.url"]
 
 
+@pytest.mark.spec("BAO-015")
 def test_scope_docs_with_missing_doc_line_and_blank_strings():
     docs = {
         "inventory/services/rustfs": None,
@@ -38,17 +41,20 @@ def test_scope_docs_with_missing_doc_line_and_blank_strings():
     ]  # 0은 비지 않았고, 선언에 없는 문서는 키를 보지 않는다
 
 
+@pytest.mark.spec("BAO-015")
 def test_skip_ignores_documents_that_were_not_read_and_falsy_counts_zero_and_false():
     docs = {"secrets/assets/+/agents": {"restic_password": 0, "x": "ok"}}
     assert gaps(docs, REQ, missing_doc="skip", blank="falsy") == ["secrets/assets/+/agents.restic_password"]
 
 
+@pytest.mark.spec("BAO-015")
 def test_absent_only_looks_at_key_presence_and_formats():
     docs = {"inventory/services/rustfs": {}, "secrets/assets/+/agents": {"restic_password": "", "x": 1}}
     assert gaps(docs, REQ, blank="absent", fmt="colon") == ["inventory/services/rustfs:url"]
     assert gaps({}, {"a": ["k"]}, fmt="colon_space") == ["a: k"]
 
 
+@pytest.mark.spec("BAO-015")
 def test_a_bad_option_is_an_error_not_a_silent_pass():
     with pytest.raises(Exception):
         gaps({}, REQ, blank="nope")

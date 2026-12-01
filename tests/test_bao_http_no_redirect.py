@@ -69,6 +69,7 @@ def redirect_pair():
     b.close()
 
 
+@pytest.mark.spec("BAO-004")
 def test_the_shared_opener_does_not_follow_a_redirect_so_nothing_is_forwarded(redirect_pair):
     a, seen = redirect_pair
     req = urllib.request.Request(a.url + "/v1/x", headers={"X-Vault-Token": "secret-token"})
@@ -77,6 +78,7 @@ def test_the_shared_opener_does_not_follow_a_redirect_so_nothing_is_forwarded(re
     assert err.value.code == 307 and seen == []
 
 
+@pytest.mark.spec("BAO-004")
 def test_the_reader_login_and_reads_never_forward_the_token_or_the_approle_body(redirect_pair):
     a, seen = redirect_pair
     reader = _openbao_reader.Reader({"vault_addr": a.url, "vault_role_id": "role-xyz", "vault_secret_id": "secret-xyz"})
@@ -87,12 +89,14 @@ def test_the_reader_login_and_reads_never_forward_the_token_or_the_approle_body(
     assert seen == []
 
 
+@pytest.mark.spec("BAO-004")
 def test_a_redirect_tells_the_operator_to_point_vault_addr_at_the_active_node(redirect_pair):
     a, _ = redirect_pair
     with pytest.raises(_openbao_reader.OpenBaoError, match="활성 노드"):
         _openbao_reader.Reader({"vault_addr": a.url, "_vault_token": "t"}).read("inventory/assets/host-a")
 
 
+@pytest.mark.spec("BAO-004")
 def test_no_module_of_the_collection_uses_the_following_urlopen():
     for path in (ROOT / "collections/ansible_collections/ppzxc/provisioning/plugins").rglob("*.py"):
         if path.name == "openbao_http.py":  # 공용 열기 자신(설명 글에만 이름이 나온다)

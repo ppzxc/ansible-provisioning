@@ -55,6 +55,7 @@ def reader(store):
 # --- Endpoint 선택 ---------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.spec("BAO-010")
 def test_first_registered_endpoint_of_the_preference_list_is_chosen(store):
     r = reader(store)
     assert resolve(r, "host-c", ["ssh", "telnet"])["endpoint"] == "ssh"
@@ -62,11 +63,13 @@ def test_first_registered_endpoint_of_the_preference_list_is_chosen(store):
     assert resolve(r, "host-c", ["https", "telnet", "ssh"])["endpoint"] == "telnet"  # 등록 안 된 https는 건너뛴다
 
 
+@pytest.mark.spec("BAO-010")
 def test_no_registered_endpoint_in_the_preference_list_is_an_error(store):
     with pytest.raises(ConnectionError_, match="선호 순서"):
         resolve(reader(store), "host-a", ["telnet", "https"])
 
 
+@pytest.mark.spec("BAO-010")
 def test_selection_does_not_look_at_reachability_so_there_is_no_failover(store):
     # 선택은 문서만 본다. ssh가 등록돼 있으면 telnet이 아무리 멀쩡해도 ssh 하나만 돌려준다.
     out = resolve(reader(store), "host-c", ["ssh", "telnet"])
@@ -76,6 +79,7 @@ def test_selection_does_not_look_at_reachability_so_there_is_no_failover(store):
 # --- 로그인 규칙과 비밀번호 접속 예외 ---------------------------------------------------------------------------------
 
 
+@pytest.mark.spec("BAO-011")
 def test_identity_logs_in_with_the_automation_key_and_keeps_the_password_for_become_only(store):
     out = resolve(reader(store), "host-a", ["ssh"])
     assert out["login"] == {"mode": "identity", "username": "admin01", "private_key": "/fake/path/to/automation_key"}
@@ -84,17 +88,20 @@ def test_identity_logs_in_with_the_automation_key_and_keeps_the_password_for_bec
     assert "password" not in out["login"]
 
 
+@pytest.mark.spec("BAO-011")
 def test_without_identity_the_credential_logs_in_with_its_own_secret_and_is_a_password_exception(store):
     out = resolve(reader(store), "host-b", ["ssh"])
     assert out["login"] == {"mode": "password", "username": "root", "password": "fake-pw-root-0008"}
     assert out["password_auth_exception"] is True
 
 
+@pytest.mark.spec("BAO-011")
 def test_an_automation_passphrase_travels_with_the_identity_key(store):
     store["secrets/automation/ssh"]["passphrase"] = "fake-pass-automation"
     assert resolve(reader(store), "host-a", ["ssh"])["login"]["passphrase"] == "fake-pass-automation"
 
 
+@pytest.mark.spec("BAO-011")
 def test_an_ssh_key_credential_without_identity_logs_in_with_its_own_key(store):
     store["inventory/assets/host-a/endpoints"]["ssh"].pop("identity")
     out = resolve(reader(store), "host-a", ["ssh"])
@@ -109,16 +116,19 @@ def test_an_ssh_key_credential_without_identity_logs_in_with_its_own_key(store):
     )  # 키로 로그인하면 비밀번호 접속 예외가 아니다(MON-020 게이트가 통과시키면 안 된다)
 
 
+@pytest.mark.spec("BAO-011")
 def test_a_password_login_on_an_identity_endpoint_override_is_not_a_password_exception(store):
     """Endpoint가 identity면 bootstrap Credential을 비밀번호로 쓰는 조회도 예외가 아니다(예외는 identity 없는 Endpoint만)."""
     out = resolve(reader(store), "host-a", ["ssh"], credential="root")
     assert out["login"]["mode"] == "password" and out["password_auth_exception"] is False
 
 
+@pytest.mark.spec("BAO-011")
 def test_a_non_ssh_endpoint_is_never_a_password_exception(store):
     assert resolve(reader(store), "host-d", ["https"])["password_auth_exception"] is False
 
 
+@pytest.mark.spec("BAO-011")
 def test_a_credential_name_override_logs_in_with_that_credentials_own_secret_even_on_an_identity_endpoint(store):
     out = resolve(reader(store), "host-a", ["ssh"], credential="root")
     assert out["credential"] == "root"
@@ -126,10 +136,12 @@ def test_a_credential_name_override_logs_in_with_that_credentials_own_secret_eve
     assert out["become"] == {"method": "sudo", "password": "fake-pw-root-0001"}
 
 
+@pytest.mark.spec("BAO-011")
 def test_overriding_with_the_endpoints_own_credential_keeps_the_identity_login(store):
     assert resolve(reader(store), "host-a", ["ssh"], credential="admin01")["login"]["mode"] == "identity"
 
 
+@pytest.mark.spec("BAO-011")
 def test_identity_needs_a_username_on_the_credential(store):
     store["secrets/assets/host-a/credentials/admin01"] = {"type": "password", "password": "fake-pw"}
     with pytest.raises(ConnectionError_, match="username"):
@@ -139,19 +151,23 @@ def test_identity_needs_a_username_on_the_credential(store):
 # --- become ----------------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.spec("BAO-012")
 def test_su_takes_the_become_credentials_password(store):
     assert resolve(reader(store), "host-b", ["ssh"])["become"] == {"method": "su", "password": "fake-pw-root-0008"}
 
 
+@pytest.mark.spec("BAO-012")
 def test_enable_takes_the_enable_credentials_password(store):
     out = resolve(reader(store), "host-c", ["ssh"])
     assert out["become"] == {"method": "enable", "password": "fake-pw-enable-0011"}
 
 
+@pytest.mark.spec("BAO-012")
 def test_an_endpoint_without_become_has_no_become_result(store):
     assert resolve(reader(store), "host-c", ["telnet"])["become"] == {}
 
 
+@pytest.mark.spec("BAO-012")
 def test_su_without_any_password_is_an_error(store):
     store["inventory/assets/host-b/endpoints"]["ssh"]["become"].pop("credential")
     store["secrets/assets/host-b/credentials/root"] = {"type": "ssh_key", "username": "root", "private_key": "/k"}
@@ -162,6 +178,7 @@ def test_su_without_any_password_is_an_error(store):
 # --- via 체인 --------------------------------------------------------------------------------------------------------
 
 
+@pytest.mark.spec("BAO-013")
 def test_via_becomes_a_hop_using_the_hop_endpoints_default_credential_and_identity(store):
     out = resolve(reader(store), "host-c", ["ssh"])
     (hop,) = out["via"]
@@ -169,6 +186,7 @@ def test_via_becomes_a_hop_using_the_hop_endpoints_default_credential_and_identi
     assert hop["login"] == {"mode": "identity", "username": "admin01", "private_key": "/fake/path/to/automation_key"}
 
 
+@pytest.mark.spec("BAO-013")
 def test_multi_hop_chain_is_listed_controller_side_first(store):
     out = resolve(reader(store), "host-d", ["https"])
     assert [(h["asset"], h["endpoint"]) for h in out["via"]] == [("host-a", "ssh"), ("host-c", "ssh")]
@@ -176,12 +194,14 @@ def test_multi_hop_chain_is_listed_controller_side_first(store):
     assert out["login"]["mode"] == "token"
 
 
+@pytest.mark.spec("BAO-013")
 def test_a_via_cycle_is_an_error(store):
     store["inventory/assets/host-a/endpoints"]["ssh"]["via"] = "host-d/https"
     with pytest.raises(ConnectionError_, match="순환"):
         resolve(reader(store), "host-d", ["https"])
 
 
+@pytest.mark.spec("BAO-013")
 def test_a_missing_via_target_is_an_error(store):
     store["inventory/assets/host-c/endpoints"]["ssh"]["via"] = "host-z/ssh"
     with pytest.raises(ConnectionError_, match="host-z"):
@@ -202,6 +222,7 @@ def _hop(asset, address, port, user):
     }
 
 
+@pytest.mark.spec("BAO-013")
 def test_two_hop_proxy_command_nests_each_hops_user_port_and_key():
     import shlex
 
@@ -228,6 +249,7 @@ def test_two_hop_proxy_command_nests_each_hops_user_port_and_key():
     assert shlex.split(cmd) == outer
 
 
+@pytest.mark.spec("BAO-013")
 def test_every_hop_has_a_connect_timeout_and_a_proxy_command_without_hops_is_a_clear_error():
     hops = [
         {"asset": "a", "endpoint": "ssh", "address": "192.0.2.1", "port": 22, "login": {"mode": "key", "username": "u"}}
@@ -237,12 +259,14 @@ def test_every_hop_has_a_connect_timeout_and_a_proxy_command_without_hops_is_a_c
         openbao_ssh_proxy_command([], [], "192.0.2.30", 22)
 
 
+@pytest.mark.spec("BAO-013")
 def test_common_args_wrap_the_proxy_command_and_are_empty_without_hops():
     assert openbao_ssh_common_args([], [], "192.0.2.30", 22) == ""
     args = openbao_ssh_common_args([_hop("a", "192.0.2.21", 22, "u1")], ["/k/1"], "192.0.2.30", 22)
     assert args.startswith("-o 'ProxyCommand=") and "192.0.2.21" in args
 
 
+@pytest.mark.spec("BAO-013")
 def test_a_password_hop_is_refused_by_the_ssh_proxy_builder():
     hop = _hop("a", "192.0.2.21", 22, "u1")
     hop["login"] = {"mode": "password", "username": "u1", "password": "fake"}
@@ -276,6 +300,7 @@ def _vars(fake, **extra):
     return {"vault_addr": fake.url, "vault_role_id": "fake-role", "vault_secret_id": "fake-secret", **extra}
 
 
+@pytest.mark.spec("BAO-001")
 def test_reader_sends_the_infra_namespace_and_the_mount_path_and_ignores_namespace_overrides(fake_openbao, monkeypatch):
     monkeypatch.setenv("VAULT_NAMESPACE", "other/ns")
     monkeypatch.setenv("VAULT_MOUNT", "secret")
@@ -285,6 +310,7 @@ def test_reader_sends_the_infra_namespace_and_the_mount_path_and_ignores_namespa
     assert (read.namespace, read.mount, read.doc) == (NAMESPACE, "inventory", "assets/host-a")
 
 
+@pytest.mark.spec("BAO-001")
 def test_a_missing_document_fails_unless_the_caller_says_it_is_optional(fake_openbao):
     reader = Reader(_vars(fake_openbao))
     with pytest.raises(OpenBaoError, match="inventory/assets/host-z"):
@@ -292,6 +318,7 @@ def test_a_missing_document_fails_unless_the_caller_says_it_is_optional(fake_ope
     assert reader.read("inventory/assets/host-z", required=False) == {}
 
 
+@pytest.mark.spec("BAO-001")
 def test_a_denied_document_always_fails_and_never_echoes_the_response(fake_openbao):
     fake_openbao.deny("secrets", "automation/ssh")
     with pytest.raises(OpenBaoError) as err:
@@ -299,12 +326,14 @@ def test_a_denied_document_always_fails_and_never_echoes_the_response(fake_openb
     assert "403" in str(err.value) and "permission denied" not in str(err.value)
 
 
+@pytest.mark.spec("BAO-001")
 def test_unknown_mounts_are_refused_before_any_request(fake_openbao):
     with pytest.raises(OpenBaoError, match="마운트"):
         Reader(_vars(fake_openbao)).read("secret/hosts/host-a")
     assert fake_openbao.requests == []
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_token_from_one_login_serves_every_later_read(fake_openbao):
     token = Reader(_vars(fake_openbao)).token()
     shared = _vars(fake_openbao, _vault_token=token)
@@ -313,6 +342,7 @@ def test_a_token_from_one_login_serves_every_later_read(fake_openbao):
     assert len(fake_openbao.logins()) == 1
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_plain_token_is_never_a_way_in_only_approle_or_the_shared_login_token(fake_openbao, monkeypatch):
     """VAULT_TOKEN·vault_token 대체 경로는 없다(Spec #511 user story 41). 운영자 토큰은 scripts/ 쪽 도구만 쓴다."""
     monkeypatch.setenv("VAULT_TOKEN", "operator-token")
@@ -324,6 +354,7 @@ def test_a_plain_token_is_never_a_way_in_only_approle_or_the_shared_login_token(
         Reader({"vault_addr": fake_openbao.url}).token()
 
 
+@pytest.mark.spec("BAO-003")
 def test_https_certificates_are_verified_unless_the_variable_or_env_turns_it_off(monkeypatch):
     assert Reader({}).verify is True
     assert Reader({"vault_validate_certs": False}).verify is False
@@ -333,12 +364,14 @@ def test_https_certificates_are_verified_unless_the_variable_or_env_turns_it_off
     assert Reader({}).verify is False
 
 
+@pytest.mark.spec("BAO-003")
 def test_a_private_ca_is_given_by_variable_or_env_not_by_turning_verification_off(monkeypatch):
     assert Reader({"vault_cacert": "/etc/pki/ca.pem"}).cacert == "/etc/pki/ca.pem"
     monkeypatch.setenv("VAULT_CACERT", "/etc/pki/env-ca.pem")
     assert Reader({}).cacert == "/etc/pki/env-ca.pem"
 
 
+@pytest.mark.spec("BAO-003")
 def test_an_unreadable_ca_file_is_an_openbao_error_not_a_raw_exception():
     reader = Reader(
         {
@@ -352,6 +385,7 @@ def test_an_unreadable_ca_file_is_an_openbao_error_not_a_raw_exception():
         reader.read("inventory/assets/host-a")
 
 
+@pytest.mark.spec("BAO-003")
 def test_a_ca_file_that_is_not_pem_is_an_openbao_error_naming_the_file(tmp_path):
     bad = tmp_path / "bad.pem"
     bad.write_text("not a certificate")
@@ -362,6 +396,7 @@ def test_a_ca_file_that_is_not_pem_is_an_openbao_error_naming_the_file(tmp_path)
         reader.read("inventory/assets/host-a")
 
 
+@pytest.mark.spec("BAO-001")
 def test_openbao_fixture_answers_without_any_network_and_is_the_only_source():
     fixture = {"inventory/assets/host-a": {"type": "server"}}
     reader = Reader({"openbao_fixture": fixture, "vault_addr": "http://127.0.0.1:1"})
@@ -371,6 +406,7 @@ def test_openbao_fixture_answers_without_any_network_and_is_the_only_source():
         reader.read("secrets/automation/ssh")
 
 
+@pytest.mark.spec("BAO-001")
 def test_default_fixture_documents_all_match_the_index():
     from openbao_fake import default_store
 
@@ -378,6 +414,7 @@ def test_default_fixture_documents_all_match_the_index():
         assert ov.resolve_schema(path) is not None, path
 
 
+@pytest.mark.spec("BAO-014")
 def test_host_connections_equal_the_separate_resolutions_and_read_each_document_once(store):
     reads = []
 
@@ -399,6 +436,7 @@ def test_host_connections_equal_the_separate_resolutions_and_read_each_document_
     assert len(reads) == len(set(reads))
 
 
+@pytest.mark.spec("BAO-014")
 def test_host_connections_without_an_access_clause_use_the_default_credential_and_have_no_bootstrap(store):
     store["inventory/assets/host-a"].pop("access")
     out = host_connections(reader(store), "host-a", ["ssh"])
@@ -406,6 +444,7 @@ def test_host_connections_without_an_access_clause_use_the_default_credential_an
     assert out["admin"] == resolve(reader(store), "host-a", ["ssh"])
 
 
+@pytest.mark.spec("BAO-014")
 def test_host_connections_stop_before_resolving_when_a_provisioning_target_has_no_access_clause(store):
     store["inventory/assets/host-a"].pop("access")
     with pytest.raises(ConnectionError_, match=r"ACCESS-MISSING.*host-a"):
@@ -416,6 +455,7 @@ def test_host_connections_stop_before_resolving_when_a_provisioning_target_has_n
 
 
 @pytest.mark.parametrize("value", ["/usr/bin/python3", "/usr/local/bin/python3.11", "/opt/py/bin/python"])
+@pytest.mark.spec("BAO-016")
 def test_a_plain_absolute_python_path_is_accepted(value):
     assert openbao_python_interpreter(value) == value
 
@@ -435,15 +475,18 @@ def test_a_plain_absolute_python_path_is_accepted(value):
         7,
     ],
 )
+@pytest.mark.spec("BAO-016")
 def test_a_relative_venv_semaphore_or_temporary_python_path_is_refused(value):
     with pytest.raises(Exception, match="python_interpreter"):
         openbao_python_interpreter(value)
 
 
+@pytest.mark.spec("BAO-016")
 def test_an_empty_python_value_means_the_default():
     assert openbao_python_interpreter("") == openbao_python_interpreter(None) == "/usr/bin/python3"
 
 
+@pytest.mark.spec("BAO-011")
 def test_the_connection_summary_carries_no_secret(store):
     summary = openbao_connection_summary(resolve(reader(store), "host-d", ["https"]))
     text = repr(summary)
@@ -452,12 +495,14 @@ def test_the_connection_summary_carries_no_secret(store):
     assert summary["login_mode"] == "token" and [h["asset"] for h in summary["via"]] == ["host-a", "host-c"]
 
 
+@pytest.mark.spec("BAO-011")
 def test_an_ssh_login_without_a_username_is_an_error_not_the_controller_user(store):
     store["secrets/assets/host-b/credentials/root"] = {"type": "password", "password": "fake-pw"}
     with pytest.raises(ConnectionError_, match="host-b/root.*username"):
         resolve(reader(store), "host-b", ["ssh"])
 
 
+@pytest.mark.spec("BAO-011")
 def test_a_document_missing_a_required_key_names_the_document_not_a_key_error(store):
     store["secrets/automation/ssh"] = {"public_key": "ssh-ed25519 AAAAFAKE"}
     with pytest.raises(ConnectionError_, match="secrets/automation/ssh.*private_key"):
@@ -467,6 +512,7 @@ def test_a_document_missing_a_required_key_names_the_document_not_a_key_error(st
         resolve(reader(store), "host-b", ["ssh"])
 
 
+@pytest.mark.spec("BAO-011")
 def test_an_endpoint_missing_address_names_the_endpoint(store):
     store["inventory/assets/host-a/endpoints"]["ssh"].pop("address")
     with pytest.raises(ConnectionError_, match="host-a/endpoints.*address"):
@@ -478,11 +524,13 @@ def test_an_endpoint_missing_address_names_the_endpoint(store):
         resolve(reader(store), "host-c", ["ssh"])
 
 
+@pytest.mark.spec("BAO-010")
 def test_a_string_preference_is_split_on_commas_not_into_characters():
     assert preference_list("ssh, telnet") == ["ssh", "telnet"]
     assert preference_list(["ssh"]) == ["ssh"]
 
 
+@pytest.mark.spec("BAO-011")
 def test_a_credential_override_on_an_endpoint_without_a_default_credential_names_the_endpoint(store):
     store["inventory/assets/host-a/endpoints"]["ssh"].pop("credential")
     with pytest.raises(ConnectionError_, match="host-a/endpoints.*credential"):
@@ -490,11 +538,13 @@ def test_a_credential_override_on_an_endpoint_without_a_default_credential_names
 
 
 @pytest.mark.parametrize("bad", ["", ",", [], {"a": 1}, 7])
+@pytest.mark.spec("BAO-010")
 def test_a_bad_preference_is_a_readable_error(bad):
     with pytest.raises(ConnectionError_, match="preference"):
         preference_list(bad)
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_cached_login_older_than_the_token_ttl_minus_margin_is_dropped_and_logged_in_again(fake_openbao, monkeypatch):
     """장수 프로세스의 캐시 토큰이 만료돼도 정책 거부로 오인한 403으로 실패하지 않는다(최종 리뷰 6차 2번)."""
     core = openbao_doc
@@ -510,6 +560,7 @@ def test_a_cached_login_older_than_the_token_ttl_minus_margin_is_dropped_and_log
     assert len(fake_openbao.logins()) == 2  # 여유를 넘기면 버리고 다시 로그인한다
 
 
+@pytest.mark.spec("BAO-002")
 def test_a_policy_denial_on_a_fresh_cached_login_is_not_retried_with_another_login(fake_openbao):
     fake_openbao.deny("secrets", "automation/ssh")
     for _ in range(2):
@@ -518,6 +569,7 @@ def test_a_policy_denial_on_a_fresh_cached_login_is_not_retried_with_another_log
     assert len(fake_openbao.logins()) == 1
 
 
+@pytest.mark.spec("BAO-014")
 def test_host_connections_never_read_the_operator_documents(store):
     """Host Agents는 accounts를 쓰지 않는다: Operator 공개키 문서가 없어도 해석된다."""
     store["inventory/assets/host-a"]["access"]["admin_credentials"] = ["admin01", "root"]

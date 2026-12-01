@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 
+import pytest
 from ansible_collections.ppzxc.provisioning.plugins.callback.openbao_key_cleanup import CallbackModule, is_key_file
 
 
@@ -9,6 +10,7 @@ def _tempfile_result(path):
     return SimpleNamespace(_task=SimpleNamespace(action="ansible.builtin.tempfile"), _result={"path": str(path)})
 
 
+@pytest.mark.spec("BAO-020")
 def test_only_absolute_bao_key_files_count(tmp_path):
     assert is_key_file(str(tmp_path / "ansible.x_bao_admin_key"))
     assert is_key_file(str(tmp_path / "ansible.x_bao_boot_key"))
@@ -18,6 +20,7 @@ def test_only_absolute_bao_key_files_count(tmp_path):
     assert not is_key_file(None)
 
 
+@pytest.mark.spec("BAO-020")
 def test_stats_hook_removes_remembered_keys_and_their_askpass_helpers(tmp_path):
     key = tmp_path / "ansible.x_bao_admin_key"
     askpass = tmp_path / "ansible.x_bao_admin_key.askpass"
@@ -31,6 +34,7 @@ def test_stats_hook_removes_remembered_keys_and_their_askpass_helpers(tmp_path):
     assert not key.exists() and not askpass.exists() and other.exists()
 
 
+@pytest.mark.spec("BAO-020")
 def test_other_tasks_are_ignored(tmp_path):
     key = tmp_path / "ansible.x_bao_admin_key"
     key.write_text("x")
