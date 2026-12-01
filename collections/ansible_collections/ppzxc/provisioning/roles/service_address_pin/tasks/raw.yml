@@ -14,24 +14,19 @@
   check_mode: false
   changed_when: false
   failed_when: _pin_raw_reach.rc | default(0) != 0
-  tags: [agents_install, agents_config, backup]
 
 - name: "[PIN-021] Read the hosts file (raw, read-only)"
   ansible.builtin.raw: "{{ host_agents_service_address_pin_hosts_file | ppzxc.provisioning.raw_read_cmd }}"
   register: _pin_raw_read
   check_mode: false
   changed_when: false
-  tags: [agents_install, agents_config, backup]
 
 - name: Compute the hosts file with the managed block applied
   ansible.builtin.set_fact:
-    _pin_raw_current: "{{ _pin_raw_read.stdout | ppzxc.provisioning.raw_read_extract(allow_empty=true) }}"
-  tags: [agents_install, agents_config, backup]
-
-- name: Compute the new hosts file content
-  ansible.builtin.set_fact:
-    _pin_raw_new: "{{ _pin_raw_current | ppzxc.provisioning.service_address_pin_hosts_content(host_agents_service_address_pins) }}"
-  tags: [agents_install, agents_config, backup]
+    _pin_raw_current: "{{ _pin_raw_cur }}"
+    _pin_raw_new: "{{ _pin_raw_cur | ppzxc.provisioning.service_address_pin_hosts_content(host_agents_service_address_pins) }}"
+  vars:
+    _pin_raw_cur: "{{ _pin_raw_read.stdout | ppzxc.provisioning.raw_read_extract(allow_empty=true) }}"
 
 - name: "[PIN-022] Write the managed block (raw; one marked block, other lines untouched)"
   ansible.builtin.import_role:
@@ -44,4 +39,3 @@
     _raw_group: "{{ host_agents_service_address_pin_group }}"
     _raw_mode: "0644"
   when: _pin_raw_new != _pin_raw_current
-  tags: [agents_install, agents_config, backup]
