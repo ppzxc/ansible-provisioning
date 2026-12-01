@@ -1,0 +1,40 @@
+---
+# Service Address Pin 시나리오. Rocky 9 컨테이너 둘(modern, Backup Only)에 가짜 HTTPS 응답자를 두고 hosts 블록을 검증한다.
+# 응답자는 컨테이너 안 127.0.0.1:8443과 127.0.0.2:8443이다. 외부 네트워크는 이미지 받기 외에 필요 없다.
+driver:
+  name: docker
+platforms:
+  - name: pin-host-a
+    image: docker.io/rockylinux:9
+    pre_build_image: true
+    command: sleep infinity
+    groups: [servers]
+  - name: pin-host-b
+    image: docker.io/rockylinux:9
+    pre_build_image: true
+    command: sleep infinity
+    groups: [servers, host_agents_backup_only]
+provisioner:
+  name: ansible
+  config_options:
+    defaults:
+      collections_path: ${MOLECULE_PROJECT_DIRECTORY}/collections
+      interpreter_python: auto_silent
+  inventory:
+    group_vars:
+      all:
+        # Service URL의 호스트 이름은 가명(example.test)이고 포트는 응답자 것이다.
+        host_agents_services:
+          openobserve: {url: "https://o2.example.test:8443", org: fake-org}
+          rustfs: {url: "https://s3.example.test:8443", region: fake-region-1}
+        host_agents_service_address_pins:
+          - {name: o2.example.test, address: 127.0.0.1}
+          - {name: s3.example.test, address: 127.0.0.1}
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+verifier:
+  name: ansible
+scenario:
+  test_sequence: [dependency, create, prepare, converge, idempotence, verify, destroy]

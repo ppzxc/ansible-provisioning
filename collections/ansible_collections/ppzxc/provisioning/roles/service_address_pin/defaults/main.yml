@@ -1,0 +1,10 @@
+---
+# Service Address Pin 선언. Service 이름별 주소 목록이다: [{name: <Service URL의 호스트 이름>, address: <IP 리터럴>}].
+# 실제 값은 Semaphore 인벤토리 그룹·호스트 변수에 둔다(공개 저장소에는 두지 않는다). 기본값 빈 목록 = 선언 없음:
+# hosts 파일에 이 블록이 없으면 파일을 건드리지 않고, 있으면(이전에 선언했다 비운 경우) 블록을 지운다.
+host_agents_service_address_pins: []
+
+# hosts 파일 위치와 소유. 운영 값 그대로 둔다(시험이 비루트 파일로 바꾼다).
+host_agents_service_address_pin_hosts_file: /etc/hosts
+host_agents_service_address_pin_owner: root
+host_agents_service_address_pin_group: root
