@@ -1,0 +1,11 @@
+---
+# 그룹 변수의 선언(두 이름 -> 127.0.0.1)을 적용한다. 두 번째 실행(idempotence)은 변경 0건이어야 한다.
+- name: Apply the Service Address Pin
+  hosts: all
+  gather_facts: false
+  # Docker는 /etc/hosts를 바인드 마운트해서 교체(rename)가 EBUSY다. 컨테이너에서만 제자리 쓰기를 허용한다(운영 롤은 그대로).
+  module_defaults:
+    ansible.builtin.blockinfile:
+      unsafe_writes: true
+  roles:
+    - role: ppzxc.provisioning.service_address_pin

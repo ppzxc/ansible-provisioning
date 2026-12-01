@@ -5,3 +5,5 @@ collections:
     version: 2.1.0
   - name: community.general
     version: 14.0.1
+  - name: community.docker
+    version: 3.13.1

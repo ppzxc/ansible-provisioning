@@ -1,0 +1,156 @@
+---
+# 두 호스트(modern, Backup Only) 모두에서: 블록 생성(converge가 했다) -> 주소 변경 -> 도달 실패 -> 삭제 -> 선언 없음.
+# 반복 적용이 아무것도 바꾸지 않음은 mtime으로 본다(blockinfile은 바뀔 때만 쓴다).
+- name: Verify the Service Address Pin
+  hosts: all
+  gather_facts: false
+  module_defaults:
+    ansible.builtin.blockinfile:
+      unsafe_writes: true # Docker의 /etc/hosts 바인드 마운트(converge.yml 참고)
+  vars:
+    _begin: "# BEGIN ppzxc.provisioning service-address-pin"
+    _end: "# END ppzxc.provisioning service-address-pin"
+    _block_re: "# BEGIN ppzxc[\\s\\S]*?# END ppzxc[^\\n]*\\n"
+  tasks:
+    - name: Read the original hosts file
+      ansible.builtin.slurp:
+        src: /root/hosts.orig
+      register: _orig
+
+    - name: Read the hosts file after converge
+      ansible.builtin.slurp:
+        src: /etc/hosts
+      register: _created
+
+    - name: Stat the hosts file after converge
+      ansible.builtin.stat:
+        path: /etc/hosts
+      register: _created_stat
+
+    - name: "[VERIFY-PIN-012] The block exists once, with 0644 root:root, and no other line was changed"
+      ansible.builtin.assert:
+        that:
+          - (_created.content | b64decode).count(_begin) == 1
+          - (_created.content | b64decode).count(_end) == 1
+          - "'127.0.0.1 o2.example.test' in (_created.content | b64decode).splitlines()"
+          - "'127.0.0.1 s3.example.test' in (_created.content | b64decode).splitlines()"
+          - (_created.content | b64decode | regex_replace(_block_re, '')) == (_orig.content | b64decode)
+          - _created_stat.stat.mode == '0644'
+          - _created_stat.stat.pw_name == 'root'
+          - _created_stat.stat.gr_name == 'root'
+        quiet: true
+
+    - name: Change the address of one name
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.service_address_pin
+      vars:
+        host_agents_service_address_pins:
+          - {name: o2.example.test, address: 127.0.0.2}
+          - {name: s3.example.test, address: 127.0.0.1}
+
+    - name: Read the hosts file after the address change
+      ansible.builtin.slurp:
+        src: /etc/hosts
+      register: _changed
+
+    - name: Apply the same declaration again
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.service_address_pin
+      vars:
+        host_agents_service_address_pins:
+          - {name: o2.example.test, address: 127.0.0.2}
+          - {name: s3.example.test, address: 127.0.0.1}
+
+    - name: Stat the hosts file after the repeat
+      ansible.builtin.stat:
+        path: /etc/hosts
+      register: _repeat_stat
+
+    - name: Read the hosts file after the repeat
+      ansible.builtin.slurp:
+        src: /etc/hosts
+      register: _repeat
+
+    - name: "[VERIFY-PIN-015] The address change was written and the repeat changed nothing"
+      ansible.builtin.assert:
+        that:
+          - "'127.0.0.2 o2.example.test' in (_changed.content | b64decode).splitlines()"
+          - "'127.0.0.1 o2.example.test' not in (_changed.content | b64decode).splitlines()"
+          - _repeat.content == _changed.content
+        quiet: true
+
+    - name: Apply a pin whose address does not answer (no listener on 127.0.0.3)
+      block:
+        - name: Apply the unreachable declaration
+          ansible.builtin.include_role:
+            name: ppzxc.provisioning.service_address_pin
+          vars:
+            host_agents_service_address_pins:
+              - {name: o2.example.test, address: 127.0.0.3}
+        - name: Fail when the unreachable declaration was accepted
+          ansible.builtin.fail:
+            msg: the reach check did not fail
+      rescue:
+        - name: Read the hosts file after the failed reach check
+          ansible.builtin.slurp:
+            src: /etc/hosts
+          register: _failed
+        - name: "[VERIFY-PIN-011] The failed reach check failed this host and wrote nothing"
+          ansible.builtin.assert:
+            that:
+              - _failed.content == _changed.content
+              - "'the reach check did not fail' not in (ansible_failed_result.msg | default(''))"
+            quiet: true
+
+    - name: "[VERIFY-PIN-010] An unknown name is refused"
+      block:
+        - name: Apply a name that is not a Service URL host
+          ansible.builtin.include_role:
+            name: ppzxc.provisioning.service_address_pin
+          vars:
+            host_agents_service_address_pins:
+              - {name: other.example.test, address: 127.0.0.1}
+        - name: Fail when the unknown name was accepted
+          ansible.builtin.fail:
+            msg: the unknown name was accepted
+      rescue:
+        - name: The refusal is the pre-validation message
+          ansible.builtin.assert:
+            that: "'Service Address Pin' in ansible_failed_result.msg"
+            quiet: true
+
+    - name: Empty the declaration
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.service_address_pin
+      vars:
+        host_agents_service_address_pins: []
+
+    - name: Read the hosts file after the delete
+      ansible.builtin.slurp:
+        src: /etc/hosts
+      register: _deleted
+
+    - name: Stat the hosts file after the delete
+      ansible.builtin.stat:
+        path: /etc/hosts
+      register: _deleted_stat
+
+    - name: Apply the empty declaration again
+      ansible.builtin.include_role:
+        name: ppzxc.provisioning.service_address_pin
+      vars:
+        host_agents_service_address_pins: []
+
+    - name: Stat the hosts file after the second empty run
+      ansible.builtin.stat:
+        path: /etc/hosts
+      register: _deleted_again
+
+    - name: "[VERIFY-PIN-013] The block is gone, other lines remain, and without a declaration the file is not touched"
+      ansible.builtin.assert:
+        that:
+          - _begin not in (_deleted.content | b64decode)
+          - _deleted.content | b64decode == _orig.content | b64decode
+          - _deleted_again.stat.checksum == _deleted_stat.stat.checksum
+          - _deleted_again.stat.mtime == _deleted_stat.stat.mtime
+        quiet: true
