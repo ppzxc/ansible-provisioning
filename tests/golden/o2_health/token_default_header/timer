@@ -1,0 +1,11 @@
+# Ansible managed
+[Unit]
+Description=OpenObserve health check every 5min
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
