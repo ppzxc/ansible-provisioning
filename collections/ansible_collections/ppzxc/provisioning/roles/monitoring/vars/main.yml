@@ -77,3 +77,4 @@ monitoring_openbao_required:
   "secrets/assets/+/agents": [rustfs_access_key, rustfs_secret_key, restic_password]
   "inventory/services/openobserve": [url]
   "inventory/services/rustfs": [url]
+  "secrets/services/alert/notify": [url]
