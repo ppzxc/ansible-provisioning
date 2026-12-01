@@ -66,3 +66,22 @@ def probe_targets(pins: list[Mapping[str, str]], services: Mapping[str, Any]) ->
                     {"url": f"{scheme}://{host}{'' if default else f':{port}'}/", "resolve": f"{host}:{port}:{addr}"}
                 )
     return targets
+
+
+_BEGIN = "# BEGIN ppzxc.provisioning service-address-pin"
+_END = "# END ppzxc.provisioning service-address-pin"
+
+
+def hosts_content(current: str | None, pins: list[Mapping[str, str]]) -> str:
+    """raw 경로용: blockinfile과 같은 결과의 hosts 파일 전체 내용(블록 교체·끝에 추가·삭제)."""
+    if current is None:
+        if pins:
+            raise ValueError("hosts file is unreadable")
+        return ""
+    lines = current.splitlines()
+    at = lines.index(_BEGIN) if _BEGIN in lines else len(lines)
+    if _BEGIN in lines and _END in lines[at:]:
+        del lines[at : lines.index(_END, at) + 1]
+    block = [_BEGIN, *(f"{p['address']} {p['name']}" for p in pins), _END] if pins else []
+    lines[at:at] = block
+    return "\n".join(lines) + "\n" if lines else ""

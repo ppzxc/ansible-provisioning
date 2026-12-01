@@ -85,8 +85,9 @@ class Env:
         self.files: dict[str, Path] = {}
         self.pins: dict[str, list | None] = {}
         self.backup_only: set[str] = set()
+        self.raw: set[str] = set()
 
-    def host(self, name, pins=None, backup_only=False):
+    def host(self, name, pins=None, backup_only=False, raw=False):
         f = self.tmp / f"hosts-{name}"
         f.write_text(BASE_LINES)
         f.chmod(0o600)
@@ -94,6 +95,8 @@ class Env:
         self.pins[name] = pins
         if backup_only:
             self.backup_only.add(name)
+        if raw:
+            self.raw.add(name)
 
     def run(self, *args, tags=None, pins=None):
         user, group = pwd.getpwuid(os.getuid()).pw_name, grp.getgrgid(os.getgid()).gr_name
@@ -112,6 +115,8 @@ class Env:
                 "host_agents_service_address_pin_owner": user,
                 "host_agents_service_address_pin_group": group,
             }
+            if h in self.raw:  # CentOS 6/7 raw path (inventory override), same local connection
+                hv["raw_provisioning_path"] = True
             declared = pins.get(h) if pins else self.pins[h]
             if declared is not None:
                 hv["host_agents_service_address_pins"] = declared
@@ -134,6 +139,16 @@ class Env:
         if tags:
             cmd += ["--tags", tags]
         env = dict(os.environ, CURL_CA_BUNDLE=str(self.ca), ANSIBLE_NOCOLOR="1")
+        fake = self.tmp / "fakebin"
+        if self.raw:  # every host of a raw run is a CentOS 7 box: the OS probe's cat answers for it
+            fake.mkdir(exist_ok=True)
+            (fake / "cat").write_text(
+                '#!/bin/sh\ncase "$1" in\n /etc/os-release) exit 1;;\n'
+                ' /etc/redhat-release) echo "CentOS Linux release 7.9.2009 (Core)";;\n *) exec /usr/bin/cat "$@";;\nesac\n'
+            )
+            (fake / "cat").chmod(0o755)
+        if fake.exists():
+            env["PATH"] = f"{fake}:{env['PATH']}"
         return subprocess.run(
             cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL, cwd=ROOT_DIR, timeout=300, env=env
         )
@@ -264,3 +279,76 @@ def test_the_pin_is_not_applied_by_an_unrelated_tag(env):
     res = env.run(tags="raid")
     assert res.returncode == 0, res.stdout + res.stderr
     assert snapshot(env.files["host-a"]) == before
+
+
+def fake_curl(env, rc=0):
+    """curl on PATH that logs its arguments, then runs the real curl (rc=0) or fails like a refused connection."""
+    b = env.tmp / "fakebin"
+    b.mkdir(exist_ok=True)
+    real = subprocess.run(["which", "curl"], capture_output=True, text=True).stdout.strip()
+    body = f'exec {real} "$@"' if rc == 0 else f"exit {rc}"
+    (b / "curl").write_text(f'#!/bin/sh\necho "$@" >> {env.tmp}/curl.log\n{body}\n')
+    (b / "curl").chmod(0o755)
+    return env.tmp / "curl.log"
+
+
+@pytest.mark.spec("PIN-030")
+@pytest.mark.spec("PIN-021")
+@pytest.mark.spec("PIN-022")
+def test_raw_path_writes_the_same_block_as_modern_changes_and_deletes_it_and_a_second_run_changes_nothing(env):
+    env.host("host-raw", PIN_O2, raw=True)
+    log = fake_curl(env)
+    res = env.run()
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert env.block("host-raw") == (f"127.0.0.1 {O2}\n", BASE_LINES)  # the modern tests assert this same block
+    assert env.files["host-raw"].stat().st_mode & 0o777 == 0o644
+    assert "--resolve" in log.read_text()  # the host's own curl did the reach check
+    again = env.run()
+    assert again.returncode == 0 and changed_counts(again)["host-raw"] == 0, again.stdout
+    both = [{"name": O2, "address": "127.0.0.1"}, {"name": S3, "address": "127.0.0.1"}]
+    first = env.run(pins={"host-raw": both})
+    assert changed_counts(first)["host-raw"] == 1 and env.block("host-raw")[0] == f"127.0.0.1 {O2}\n127.0.0.1 {S3}\n"
+    assert env.run(pins={"host-raw": []}).returncode == 0
+    assert env.block("host-raw") == (None, BASE_LINES)
+    assert changed_counts(env.run(pins={"host-raw": []}))["host-raw"] == 0
+
+
+@pytest.mark.spec("PIN-031")
+def test_raw_path_without_a_declaration_does_not_touch_the_hosts_file(env):
+    env.host("host-raw", raw=True)
+    before = snapshot(env.files["host-raw"])
+    assert env.run().returncode == 0
+    assert snapshot(env.files["host-raw"]) == before
+
+
+@pytest.mark.spec("PIN-032")
+@pytest.mark.spec("PIN-020")
+def test_raw_path_unreachable_pin_fails_only_that_host_and_writes_nothing_even_under_check(env):
+    env.host("host-raw", PIN_O2, raw=True)
+    env.host("host-z-bad", [{"name": O2, "address": "127.0.0.2"}], raw=True)  # nothing listens on 127.0.0.2
+    before = snapshot(env.files["host-z-bad"])
+    res = env.run()
+    assert res.returncode != 0 and re.search(r"host-z-bad\s*:.*failed=1", res.stdout)
+    assert env.block("host-raw")[0] == f"127.0.0.1 {O2}\n" and snapshot(env.files["host-z-bad"]) == before
+    env.files["host-raw"].write_text(BASE_LINES)
+    checked = env.run("--check", "--diff")
+    assert re.search(r"host-z-bad\s*:.*failed=1", checked.stdout) and snapshot(env.files["host-z-bad"]) == before
+
+
+@pytest.mark.spec("PIN-033")
+def test_raw_path_fails_a_host_whose_curl_cannot_connect_and_writes_nothing(env):
+    env.host("host-raw", PIN_O2, raw=True)
+    before = snapshot(env.files["host-raw"])
+    fake_curl(env, rc=7)
+    res = env.run()
+    assert res.returncode != 0 and snapshot(env.files["host-raw"]) == before
+
+
+@pytest.mark.spec("PIN-034")
+def test_raw_path_check_diff_shows_the_block_and_writes_nothing(env):
+    env.host("host-raw", PIN_O2, raw=True)
+    before = snapshot(env.files["host-raw"])
+    res = env.run("--check", "--diff")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert snapshot(env.files["host-raw"]) == before
+    assert f"+127.0.0.1 {O2}" in res.stdout and BEGIN in res.stdout
