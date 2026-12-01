@@ -101,4 +101,7 @@
 | `MON-064` | `Decide whether the journald receiver is needed` | `ansible.builtin.set_fact` | modern | 순수 함수 |
 | `MON-065` | `Deploy otelcol secrets env file (0600, no_log, no diff)` | `ansible.builtin.template` | modern | Checksum 비교 (`no_log`, `diff: false`) |
 | `MON-066` | `Reload systemd units when the otelcol unit changed` | `ansible.builtin.systemd` | modern | 유닛 변경 시에만 실행 (`daemon_reload`) |
+| `MON-067` | `Look up the docker socket group (only when docker metrics are enabled)` | `ansible.builtin.getent` | modern | 읽기 전용, `check_mode: false` (그룹이 있으면 `MON-002`가 otelcol을 추가) |
 | `MON-068` | `Remove the obsolete rsyslog container rule (container logs are read from json-file)` | `ansible.builtin.file` | modern | 파일이 없으면 `ok` (이전 journald 드라이버 구현이 둔 규칙만 제거, 변경 시 `Restart rsyslog` 핸들러) |
+| `MON-072` | `Remove the legacy docker.service.wants link of the otelcol unit` | `ansible.builtin.file` | modern | 링크가 없으면 `ok`, 있으면 제거(옛 GitHub 조직 웹훅 수신기), systemd만 |
+| `MON-073` | `Reload systemd units when the docker.service.wants link changed` | `ansible.builtin.systemd` | modern | 링크가 바뀐 때만 실행 (`daemon_reload`) |

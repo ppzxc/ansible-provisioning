@@ -76,11 +76,24 @@
         state: present
       when: enable_otelcol | default(true) | bool
 
+    - name: "[MON-067] Look up the docker socket group (only when docker metrics are enabled)"
+      ansible.builtin.getent:
+        database: group
+        key: "{{ otel_docker_group }}"
+      register: _otelcol_docker_group
+      failed_when: false
+      check_mode: false
+      when:
+        - enable_otelcol | default(true) | bool
+        - host_agents_inputs.otel_docker_metrics | bool
+
     - name: "[MON-002] Create otelcol system user"
       ansible.builtin.user:
         name: "{{ otelcol_user }}"
         group: "{{ otelcol_group }}"
-        groups: "{{ ['adm' if ansible_os_family == 'Debian' else 'systemd-journal'] }}"
+        groups: >-
+          {{ ['adm' if ansible_os_family == 'Debian' else 'systemd-journal']
+             + ([otel_docker_group] if (_otelcol_docker_group.ansible_facts.getent_group | default({})) | length > 0 else []) }}
         append: true
         system: true
         shell: /sbin/nologin
@@ -234,6 +247,9 @@
         - ansible_service_mgr == "systemd"
         - otelcol_unit_created is changed
       changed_when: true
+
+    - name: "Align the docker.service.wants link of the otelcol unit (legacy cleanup)"
+      ansible.builtin.import_tasks: docker_wants.yml
 
     - name: "[MON-005-SYSV] Create SysVinit service script for otelcol-contrib"
       ansible.builtin.template:
