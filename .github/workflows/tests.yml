@@ -67,7 +67,8 @@ jobs:
         run: |
           fetch() {  # $1 버전 $2 sha256(amd64, roles/agent_binary/vars/main.yml과 같은 값) $3 환경 변수
             d="$RUNNER_TEMP/otelcol-$1"; mkdir -p "$d"
-            curl -fsSL -o "$d.tgz" "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$1/otelcol-contrib_$1_linux_amd64.tar.gz"
+            base=https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download
+            curl -fsSL -o "$d.tgz" "$base/v$1/otelcol-contrib_$1_linux_amd64.tar.gz"
             echo "$2  $d.tgz" | sha256sum -c -
             tar -xzf "$d.tgz" -C "$d" otelcol-contrib
             echo "$3=$d/otelcol-contrib" >> "$GITHUB_ENV"

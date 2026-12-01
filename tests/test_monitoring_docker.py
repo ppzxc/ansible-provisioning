@@ -54,4 +54,4 @@ def test_legacy_docker_wants_link_is_removed_on_systemd():
 def test_systemd_is_reloaded_only_when_the_wants_link_changed():
     t = _task("[MON-073]", _main())
     assert t["ansible.builtin.systemd"]["daemon_reload"] is True
-    assert t["when"] == ["_otelcol_docker_wants is changed"]
+    assert "_otelcol_docker_wants is changed" in t["when"]

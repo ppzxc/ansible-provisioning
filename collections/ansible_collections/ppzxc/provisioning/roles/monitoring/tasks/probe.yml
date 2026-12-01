@@ -44,7 +44,8 @@
   vars:
     _probe: "{{ host_agents_os_probe.stdout | default('') | ppzxc.provisioning.host_agents_parse_os_probe }}"
   ansible.builtin.set_fact:
-    host_agents_os_path: "{{ _probe.path }}"
+    # 인벤토리 raw_provisioning_path(참/거짓)가 있으면 /etc/redhat-release 자동 판별보다 우선한다(ADR-0005 §2.5).
+    host_agents_os_path: "{{ _probe.path | ppzxc.provisioning.host_agents_apply_raw_override(_probe.major_version, raw_provisioning_path | default('')) }}"
     host_agents_os_family: "{{ _probe.family }}"
     host_agents_os_distribution: "{{ _probe.distribution }}"
     host_agents_os_id: "{{ _probe.os_id }}"

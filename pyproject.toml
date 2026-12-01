@@ -62,7 +62,8 @@ ignore = [
 # infra-automation에서 옮긴 시험·하네스·검증 코어는 원본 스타일을 둔다(동작은 시험이 고정한다). 새로 쓰는 코드는 전부 규칙을 따른다.
 # shortcut: 옮긴 파일의 서식 규칙만 끈다. 그 파일을 크게 고칠 때 규칙을 켜고 고친다.
 "scripts/openbao_validation.py" = ["E501", "UP031", "B905", "RUF005", "PLR0912", "PLR0911", "PLR0917", "SIM102", "PLW0108"]
-"tests/test_*.py" = ["E741", "E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
+"tests/test_*.py" = ["E731", "E741", "E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
+"collections/ansible_collections/ppzxc/provisioning/plugins/module_utils/raw_provisioning.py" = ["UP031", "UP032", "RUF005", "PLR0917", "PLR0912", "E731", "B904", "I001"]
 "tests/conftest.py" = ["E501", "E741", "SIM102", "PLR0912", "B905"]
 "tests/openbao_fake.py" = ["E501", "UP031", "RUF043", "RUF059", "RUF005", "PLW1510", "B017", "SIM102", "PLR0912", "PLR0917", "PLR0911", "B905", "PLW0108"]
 
@@ -84,4 +85,10 @@ ignore_missing_imports = true
 # infra-automation scripts/openbao_validation.py를 그대로 옮긴 검증 코어(fake OpenBao 하네스가 쓴다). 동작은 시험이 고정한다.
 # shortcut: 타입을 붙이지 않았다. 이 모듈을 고칠 일이 생기면 그때 타입을 단다.
 module = ["openbao_validation"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+# infra-automation filter_plugins/raw_provisioning.py를 통째로 옮긴 raw 헬퍼 코어(백업·Service Address Pin이 공용). 동작은 시험이 고정한다.
+# shortcut: 타입을 붙이지 않았다. 이 모듈을 크게 고칠 때 단다.
+module = ["ansible_collections.ppzxc.provisioning.plugins.module_utils.raw_provisioning"]
 ignore_errors = true

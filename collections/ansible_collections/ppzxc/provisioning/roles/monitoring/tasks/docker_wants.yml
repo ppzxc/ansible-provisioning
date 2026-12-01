@@ -12,9 +12,10 @@
     - enable_otelcol | default(true) | bool
     - ansible_service_mgr == "systemd"
 
-- name: "[MON-073] Reload systemd units when the docker.service.wants link changed"  # noqa: no-handler (이후 태스크가 읽기 전에 즉시 반영)
+- name: "[MON-073] Reload systemd units when the docker.service.wants link changed"
   ansible.builtin.systemd:
     daemon_reload: true
   when:
+    - enable_otelcol | default(true) | bool
     - _otelcol_docker_wants is changed
   changed_when: true

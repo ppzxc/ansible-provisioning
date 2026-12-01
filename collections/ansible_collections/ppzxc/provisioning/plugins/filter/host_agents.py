@@ -14,6 +14,7 @@ from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_inp
     valid_bucket,
 )
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.host_agents_probe import (
+    apply_raw_override,
     glob_regex,
     os_probe_cmd,
     parse_os_probe,
@@ -39,6 +40,7 @@ class FilterModule:
             "host_agents_openbao_gaps": openbao_gaps,
             "host_agents_valid_bucket": valid_bucket,
             "host_agents_os_probe_cmd": os_probe_cmd,
+            "host_agents_apply_raw_override": apply_raw_override,
             "host_agents_parse_os_probe": parse_os_probe,
             "host_agents_glob_regex": glob_regex,
             "host_agents_resource_attributes": resource_attributes,
