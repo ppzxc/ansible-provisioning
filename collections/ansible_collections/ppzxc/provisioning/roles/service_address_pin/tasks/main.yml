@@ -1,0 +1,56 @@
+---
+# Service Address Pin: hosts 파일에 고유 마커 블록 하나. 이 롤은 monitoring 롤이 입력을 해석한 직후(host_agents_services가 있다)
+# otelcol·restic 설정보다 먼저 돈다. 설치·설정 재적용·백업만 모두의 대상이라 세 태그에 속한다.
+- name: "[PIN-010] Assert the pins name Service URL hosts and carry IP literals before any change"
+  ansible.builtin.assert:
+    that: _pin_errors | length == 0
+    fail_msg: "{{ inventory_hostname }}: Service Address Pin 선언 검증 실패 — {{ _pin_errors | join('; ') }}"
+    quiet: true
+  vars:
+    _pin_errors: "{{ host_agents_service_address_pins | ppzxc.provisioning.service_address_pin_errors(host_agents_services) }}"
+  tags: [agents_install, agents_config, backup]
+
+# 읽기 전용이라 --check에서도 돈다(check_mode: false). curl은 HTTP 상태를 판정에 쓰지 않는다(-f 없음): 연결·TLS가 안 될 때만 실패한다.
+# 이미 같은 블록이 있어도 건너뛰지 않는다.
+- name: "[PIN-011] Check that each pinned name answers over TLS at its declared address (read-only, runs under --check)"
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --show-error
+      - --output
+      - /dev/null
+      - --connect-timeout
+      - "10"
+      - --max-time
+      - "30"
+      - --resolve
+      - "{{ item.resolve }}"
+      - "{{ item.url }}"
+  loop: "{{ host_agents_service_address_pins | ppzxc.provisioning.service_address_pin_probe_targets(host_agents_services) }}"
+  loop_control:
+    label: "{{ item.resolve }}"
+  check_mode: false
+  changed_when: false
+  tags: [agents_install, agents_config, backup]
+
+- name: "[PIN-012] Write the managed block (one marked block, other lines untouched)"
+  ansible.builtin.blockinfile:
+    path: "{{ host_agents_service_address_pin_hosts_file }}"
+    marker: "# {mark} ppzxc.provisioning service-address-pin"
+    block: "{% for p in host_agents_service_address_pins %}{{ p.address }} {{ p.name }}\n{% endfor %}"
+    owner: "{{ host_agents_service_address_pin_owner }}"
+    group: "{{ host_agents_service_address_pin_group }}"
+    mode: "0644"
+    create: false
+  when: host_agents_service_address_pins | length > 0
+  tags: [agents_install, agents_config, backup]
+
+# 소유·권한을 주지 않는다: 지울 블록이 없으면 파일을 전혀 건드리지 않는다.
+- name: "[PIN-013] Remove the managed block when no pin is declared"
+  ansible.builtin.blockinfile:
+    path: "{{ host_agents_service_address_pin_hosts_file }}"
+    marker: "# {mark} ppzxc.provisioning service-address-pin"
+    state: absent
+  when: host_agents_service_address_pins | length == 0
+  tags: [agents_install, agents_config, backup]

@@ -38,3 +38,7 @@ _Avoid_: 타깃 서버
 
 **Spec ID**:
 `[ABC-NNN]` 형식. 태스크 이름 ↔ `docs/spec/*.md` 표 ↔ 검증을 잇는 키
+
+**Service Address Pin**:
+호스트(또는 그룹) 변수 `host_agents_service_address_pins`로 "이 Service 이름은 이 내부 주소"를 선언하면 그 호스트의 hosts 파일에 마커 블록 하나로 쓰는 것. 이름은 해석된 Service URL(OpenObserve·RustFS)의 호스트 이름, 주소는 IP 리터럴이어야 하고, 쓰기 전에 이름·주소 조합으로 TLS 연결이 되는지 확인한다(연결 실패만 실패, HTTP 상태는 무시). 선언이 없으면 파일을 건드리지 않고 비우면 블록을 지운다. 명세 ID는 `PIN-*`
+_Avoid_: hosts 덮어쓰기, DNS 오버라이드
