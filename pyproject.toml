@@ -1,7 +1,7 @@
 [project]
 name = "provisioning"
 version = "0.1.0"
-description = "모니터링(otelcol·restic) 등 서버 프로비저닝 Ansible playbook 프로젝트"
+description = "Host Agents(monitoring·backup) 등 서버 프로비저닝 Ansible playbook 프로젝트"
 requires-python = ">=3.12"
 dependencies = []
 
