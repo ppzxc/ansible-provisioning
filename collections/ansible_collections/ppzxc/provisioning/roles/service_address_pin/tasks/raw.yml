@@ -1,0 +1,47 @@
+---
+# CentOS 6/7 (Python 없음): 같은 블록을 공용 raw 헬퍼로 쓴다. modern 경로(modern.yml)와 결과가 같다.
+# 도달 확인은 호스트의 curl이다(modern과 같은 인자). 실패하면 아래 쓰기 태스크에 닿기 전에 그 호스트가 멈춘다.
+# 쓰기는 hosts 파일 전체를 컨트롤러에서 계산해(블록만 바꾸고 나머지 줄은 그대로) 공용 롤 raw_provisioning(upload)으로 올린다.
+# shortcut: 블록을 지울 때도 0644 root:root로 쓴다(modern은 기존 권한 유지), 내용이 같으면 권한만 어긋나 있어도 쓰지 않는다. 필요해지면 probe의 모드를 넘긴다.
+- name: "[PIN-020] Check that each pinned name answers over TLS at its declared address with the host's curl (raw, read-only, runs under --check)"
+  ansible.builtin.raw: >-
+    curl --silent --show-error --output /dev/null --connect-timeout 10 --max-time 30
+    --resolve {{ item.resolve | quote }} {{ item.url | quote }}
+  loop: "{{ host_agents_service_address_pins | ppzxc.provisioning.service_address_pin_probe_targets(host_agents_services) }}"
+  loop_control:
+    label: "{{ item.resolve }}"
+  register: _pin_raw_reach
+  check_mode: false
+  changed_when: false
+  failed_when: _pin_raw_reach.rc | default(0) != 0
+  tags: [agents_install, agents_config, backup]
+
+- name: "[PIN-021] Read the hosts file (raw, read-only)"
+  ansible.builtin.raw: "{{ host_agents_service_address_pin_hosts_file | ppzxc.provisioning.raw_read_cmd }}"
+  register: _pin_raw_read
+  check_mode: false
+  changed_when: false
+  tags: [agents_install, agents_config, backup]
+
+- name: Compute the hosts file with the managed block applied
+  ansible.builtin.set_fact:
+    _pin_raw_current: "{{ _pin_raw_read.stdout | ppzxc.provisioning.raw_read_extract(allow_empty=true) }}"
+  tags: [agents_install, agents_config, backup]
+
+- name: Compute the new hosts file content
+  ansible.builtin.set_fact:
+    _pin_raw_new: "{{ _pin_raw_current | ppzxc.provisioning.service_address_pin_hosts_content(host_agents_service_address_pins) }}"
+  tags: [agents_install, agents_config, backup]
+
+- name: "[PIN-022] Write the managed block (raw; one marked block, other lines untouched)"
+  ansible.builtin.import_role:
+    name: ppzxc.provisioning.raw_provisioning
+    tasks_from: upload
+  vars:
+    _raw_dest: "{{ host_agents_service_address_pin_hosts_file }}"
+    _raw_content: "{{ _pin_raw_new }}"
+    _raw_owner: "{{ host_agents_service_address_pin_owner }}"
+    _raw_group: "{{ host_agents_service_address_pin_group }}"
+    _raw_mode: "0644"
+  when: _pin_raw_new != _pin_raw_current
+  tags: [agents_install, agents_config, backup]

@@ -18,6 +18,9 @@
 | `PIN-011` | `Check that each pinned name answers over TLS at its declared address (read-only, runs under --check)` | `tests/test_service_address_pin.py` |
 | `PIN-012` | `Write the managed block (one marked block, other lines untouched)` | `tests/test_service_address_pin.py` |
 | `PIN-013` | `Remove the managed block when no pin is declared` | `tests/test_service_address_pin.py`, `tests/test_service_address_pin.py`, `molecule/service_address_pin/verify.yml` |
+| `PIN-020` | `Check that each pinned name answers over TLS at its declared address with the host's curl (raw, read-only, runs under --check)` | `tests/test_service_address_pin.py` |
+| `PIN-021` | `Read the hosts file (raw, read-only)` | `tests/test_service_address_pin.py` |
+| `PIN-022` | `Write the managed block (raw; one marked block, other lines untouched)` | `tests/test_service_address_pin.py` |
 
 | ID | 규칙 | 검증 |
 |---|---|---|
@@ -32,6 +35,12 @@
 | `PIN-016` | 점검 실행(`--check --diff`)은 바뀔 블록만 보여 주고 아무것도 쓰지 않는다 | `tests/test_service_address_pin.py` |
 | `PIN-017` | 세 태그(`agents_install`·`agents_config`·`backup`) 실행 모두와 Backup Only 호스트에서 적용된다 | `tests/test_service_address_pin.py` |
 | `PIN-018` | 그 밖의 태그(예 raid) 실행은 hosts 파일을 건드리지 않는다 | `tests/test_service_address_pin.py` |
+| `PIN-007` | CentOS 6/7 raw 경로가 쓰는 hosts 파일 전체 내용은 modern `blockinfile`과 같다: 블록이 있으면 제자리 교체, 없으면 끝에 추가, 선언이 비면 삭제하고 블록 밖 줄은 그대로다 | `tests/test_service_address_pin_rules.py` |
+| `PIN-030` | raw 경로가 modern과 같은 블록(`0644`)을 쓰고, 변경·삭제가 동작하며, 두 번째 실행은 변경 0건이다. 도달 확인은 호스트의 curl이 한다 | `tests/test_service_address_pin.py` |
+| `PIN-031` | raw 경로에서 선언이 없고 블록도 없으면 hosts 파일의 내용·권한·mtime이 그대로다 | `tests/test_service_address_pin.py` |
+| `PIN-032` | raw 경로에서 도달 확인이 실패하면 그 호스트만 실패하고 아무것도 쓰지 않는다(`--check`에서도) | `tests/test_service_address_pin.py` |
+| `PIN-033` | raw 경로에서 호스트의 curl이 연결하지 못하면 그 호스트가 실패하고 hosts 파일은 그대로다 | `tests/test_service_address_pin.py` |
+| `PIN-034` | raw 경로의 점검 실행(`--check --diff`)은 바뀔 블록을 보여 주고 아무것도 쓰지 않는다 | `tests/test_service_address_pin.py` |
 
 ## 사전 검증과 도달 확인
 
@@ -41,4 +50,6 @@
   Service 쪽 출발지 허용 목록에 들어 있는지는 이 검사가 판정하지 않는다. 읽기 전용이라 `--check`에서도 돌고(`check_mode: false`),
   이미 같은 블록이 있어도 건너뛰지 않는다. 호스트에 `curl`이 없으면 그 호스트가 실패한다.
 - 실패한 호스트만 중단되고 다른 호스트는 계속 돈다(`serial` 25% 배치 규칙은 그대로다).
-- CentOS 6/7 raw 경로는 후속 티켓이 같은 결과를 내도록 더한다.
+- CentOS 6/7(`host_agents_is_legacy`) raw 경로(`tasks/raw.yml`)는 같은 결과를 낸다. 사전 검증(`PIN-010`)은 공통이고, 도달 확인(`PIN-020`)은 호스트의 `curl`을
+  raw로 같은 인자로 돌린다. 쓰기는 컨트롤러가 hosts 파일 전체를 계산해(`PIN-007`) 공용 롤 `raw_provisioning`(upload)으로 올린다(`PIN-021`·`PIN-022`).
+  내용이 이미 같으면 쓰지 않는다. 블록을 지울 때도 `0644` `root:root`로 쓰고, 내용이 같으면 권한만 어긋나 있어도 고치지 않는다.

@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ansible_collections.ppzxc.provisioning.plugins.module_utils.service_address_pin import pin_errors, probe_targets
+from ansible_collections.ppzxc.provisioning.plugins.module_utils.service_address_pin import (
+    hosts_content,
+    pin_errors,
+    probe_targets,
+)
 
 
 class FilterModule:
@@ -13,4 +17,5 @@ class FilterModule:
         return {
             "service_address_pin_errors": pin_errors,
             "service_address_pin_probe_targets": probe_targets,
+            "service_address_pin_hosts_content": hosts_content,
         }
