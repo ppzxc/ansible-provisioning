@@ -184,7 +184,8 @@ def test_the_version_table_is_shared_with_every_role_that_depends_on_agent_binar
     assert {"role": "ppzxc.provisioning.agent_binary"} in meta["dependencies"]
     table = yaml.safe_load((PROVISIONING / "roles" / "agent_binary" / "vars" / "main.yml").read_text())
     for role in ("monitoring", "backup"):
-        own = yaml.safe_load((PROVISIONING / "roles" / role / "vars" / "main.yml").read_text()) or {}
+        path = PROVISIONING / "roles" / role / "vars" / "main.yml"
+        own = (yaml.safe_load(path.read_text()) or {}) if path.exists() else {}
         assert not {"host_agents_versions", "host_agents_checksums"} & set(own)
     ver = table["host_agents_versions"]["default"]["otelcol_contrib"]
     sums = table["host_agents_checksums"]["otelcol_contrib"][ver]
