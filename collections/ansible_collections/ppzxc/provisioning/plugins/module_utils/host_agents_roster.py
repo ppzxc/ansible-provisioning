@@ -1,8 +1,10 @@
-"""Host Agents 대상 해석(HAG-005~008). 호스트마다 `enabled`(수집·백업을 둘 다 적용하나)와 `tcpcheck`(서버 도달성 검사 대상인가)을 정한다.
+"""Host Agents 대상 해석(HAG-005~008, 010~011). 호스트마다 `enabled`(수집·백업을 둘 다 적용하나), `tcpcheck`(서버 도달성 검사 대상인가),
+`o2_health_checker`(검사하는 호스트인가)를 정한다.
 
 우선순위는 호스트별·필드별로 env(Extra variable ``host_agents_roster``, ``host_agents_tcpcheck_excluded``) > OpenBao Asset 문서의
 ``host_agents`` 객체 > 인벤토리 그룹(``servers`` 중 ``host_agents_excluded``가 아닌 것, ``tcpcheck_excluded``)이다. 문서에 객체가 없으면 인벤토리
-그룹이 정한다(전환 기간). ``tcpcheck``의 마지막 기본은 true다. ``resolve_roster``·``select_targets``는 입출력이 없는 순수 함수이고,
+그룹이 정한다(전환 기간). ``tcpcheck``의 마지막 기본은 true다. ``o2_health_checker``의 인벤토리 층은 변수
+``host_agents_o2_health_checker``가 가리키는 호스트만 true이고 기본은 false다. 결과 true가 2대 이상이면 실패한다. ``resolve_roster``·``select_targets``는 입출력이 없는 순수 함수이고,
 ``read_docs``만 공용 Reader로 OpenBao를 읽는다.
 """
 
@@ -12,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 DOC_PREFIX = "assets"
+FIELDS = ("enabled", "tcpcheck", "o2_health_checker")
 
 
 class RosterError(Exception):
@@ -25,10 +28,10 @@ def _validate(name: str, value: Any, where: str, require_enabled: bool) -> list[
     problems = []
     if require_enabled and "enabled" not in value:
         problems.append(f"{name}: {where}.enabled가 없습니다")
-    for key in ("enabled", "tcpcheck"):
+    for key in FIELDS:
         if key in value and not isinstance(value[key], bool):
             problems.append(f"{name}: {where}.{key}는 true/false여야 합니다")
-    unknown = sorted(set(value) - {"enabled", "tcpcheck"})
+    unknown = sorted(set(value) - set(FIELDS))
     if unknown:
         problems.append(f"{name}: {where}에 알 수 없는 키가 있습니다({', '.join(map(str, unknown))})")
     return problems
@@ -49,8 +52,12 @@ def resolve_roster(
     excluded: Sequence[str] = (),
     tcpcheck_excluded: Sequence[str] = (),
     env_tcpcheck_excluded: Sequence[str] = (),
+    checker: str = "",
 ) -> dict[str, Any]:
-    """``names`` 각각의 ``{enabled, tcpcheck, enabled_source, tcpcheck_source}``. 잘못된 입력은 RosterError로 모아서 낸다."""
+    """``{hosts, checker}``. ``hosts``는 ``names`` 각각의 필드 값과 ``<필드>_source``, ``checker``는 검사 호스트 이름(없으면 빈 문자열).
+
+    ``checker``(인자)는 인벤토리 변수 ``host_agents_o2_health_checker``다. 잘못된 입력은 RosterError로 모아서 낸다.
+    """
     env = env or {}
     problems: list[str] = []
     hosts: dict[str, dict[str, Any]] = {}
@@ -78,15 +85,28 @@ def resolve_roster(
             ],
             ("default", True),
         )
+        o2, o2_source = _first(
+            [
+                ("env", env_ha.get("o2_health_checker")),
+                ("openbao", doc_ha.get("o2_health_checker")),
+                ("inventory", True if name == checker else None),
+            ],
+            ("default", False),
+        )
         hosts[name] = {
             "enabled": enabled,
             "tcpcheck": tcpcheck,
+            "o2_health_checker": o2,
             "enabled_source": enabled_source,
             "tcpcheck_source": tcpcheck_source,
+            "o2_health_checker_source": o2_source,
         }
+    checkers = sorted(n for n, h in hosts.items() if h["o2_health_checker"])
+    if len(checkers) > 1:
+        problems.append(f"검사 호스트(o2_health_checker)는 한 대여야 합니다({', '.join(checkers)})")
     if problems:
         raise RosterError("Host Agents 대상 해석 실패 — " + "; ".join(problems))
-    return {"hosts": hosts}
+    return {"hosts": hosts, "checker": checkers[0] if checkers else ""}
 
 
 def select_targets(

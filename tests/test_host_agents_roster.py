@@ -207,6 +207,117 @@ def test_a_forbidden_list_fails_with_the_path_and_status(fake_openbao):
         _run(fake_openbao, ["all"], openbao=True, groups={}, servers=[], excluded=[])
 
 
+# --- 검사 호스트(o2_health_checker) -----------------------------------------------------------------------------------
+
+
+def _checker(docs=None, *, env=None, checker="", names=("host-a", "host-b", "host-c")):
+    return resolve_roster(list(names), docs or {}, env=env, servers=list(names), checker=checker)
+
+
+@pytest.mark.spec("HAG-010")
+def test_openbao_o2_health_checker_beats_the_inventory_variable():
+    docs = {"host-a": _doc(enabled=True, o2_health_checker=True)}
+    out = _checker(docs, checker="host-a")
+    assert out["checker"] == "host-a" and out["hosts"]["host-a"]["o2_health_checker_source"] == "openbao"
+    # 인벤토리가 다른 호스트(host-b)를 가리키면 OpenBao false가 그 호스트를 끈다(아래 테스트)
+
+
+@pytest.mark.spec("HAG-010")
+def test_openbao_false_beats_the_inventory_variable_naming_the_same_host():
+    docs = {"host-a": _doc(enabled=True, o2_health_checker=True), "host-b": _doc(enabled=True, o2_health_checker=False)}
+    out = _checker(docs, checker="host-b")
+    assert out["checker"] == "host-a"
+    assert out["hosts"]["host-b"]["o2_health_checker"] is False
+    assert out["hosts"]["host-b"]["o2_health_checker_source"] == "openbao"
+
+
+@pytest.mark.spec("HAG-010")
+def test_env_beats_openbao_and_the_inventory_per_host_and_per_field():
+    docs = {"host-a": _doc(enabled=True, o2_health_checker=True)}
+    env = {"host-a": {"o2_health_checker": False}, "host-c": {"o2_health_checker": True}}
+    out = _checker(docs, env=env, checker="host-a")  # host-a: env false가 OpenBao true와 인벤토리를 이긴다
+    hosts = out["hosts"]
+    assert out["checker"] == "host-c" and hosts["host-c"]["o2_health_checker_source"] == "env"
+    assert hosts["host-a"]["o2_health_checker"] is False and hosts["host-a"]["o2_health_checker_source"] == "env"
+    assert hosts["host-a"]["enabled"] is True and hosts["host-a"]["enabled_source"] == "openbao"  # 필드별
+
+
+@pytest.mark.spec("HAG-010")
+def test_env_false_on_the_inventory_checker_leaves_no_checker():
+    out = _checker(env={"host-b": {"o2_health_checker": False}}, checker="host-b")
+    assert out["checker"] == ""
+
+
+@pytest.mark.spec("HAG-010")
+def test_without_a_document_value_the_inventory_variable_decides_and_no_layer_means_no_checker():
+    out = _checker({"host-a": _doc(enabled=True)}, checker="host-b")
+    assert out["checker"] == "host-b" and out["hosts"]["host-b"]["o2_health_checker_source"] == "inventory"
+    out = _checker({"host-a": _doc(enabled=True)})
+    assert out["checker"] == ""
+    assert {h["o2_health_checker"] for h in out["hosts"].values()} == {False}
+    assert {h["o2_health_checker_source"] for h in out["hosts"].values()} == {"default"}
+
+
+@pytest.mark.spec("HAG-011")
+def test_two_or_more_checkers_fail_naming_the_hosts():
+    docs = {"host-a": _doc(enabled=True, o2_health_checker=True)}
+    with pytest.raises(RosterError) as err:
+        _checker(docs, env={"host-c": {"o2_health_checker": True}})
+    assert "host-a" in str(err.value) and "host-c" in str(err.value) and "host-b" not in str(err.value)
+    # 층은 호스트별이다: 인벤토리가 가리킨 호스트(문서에 값 없음)도 true로 남아 둘이 된다
+    with pytest.raises(RosterError, match="host-a.*host-b"):
+        _checker(docs, checker="host-b")
+
+
+@pytest.mark.spec("HAG-011")
+@pytest.mark.parametrize(
+    ("docs", "env"),
+    [
+        ({"host-a": _doc(enabled=True, o2_health_checker="yes")}, None),
+        ({}, {"host-a": {"o2_health_checker": "yes"}}),
+    ],
+)
+def test_a_non_bool_o2_health_checker_fails_naming_the_host(docs, env):
+    with pytest.raises(RosterError) as err:
+        _checker(docs, env=env)
+    assert "host-a" in str(err.value) and "o2_health_checker" in str(err.value)
+
+
+@pytest.mark.spec("HAG-010")
+def test_the_lookup_returns_the_checker_in_local_mode_by_env_then_inventory(fake_openbao):
+    out = _run(fake_openbao, ["servers"], groups={"servers": ["host-a"]}, servers=["host-a"], checker="host-a")
+    assert out["checker"] == "host-a"
+    env = {"host-a": {"o2_health_checker": False}, "host-z": {"o2_health_checker": True}}
+    out = _run(fake_openbao, ["host-a"], servers=["host-a"], checker="host-a", env=env)
+    assert out["checker"] == "host-z"  # env 층은 로컬 모드에서도 인벤토리를 이긴다(대상이 아닌 호스트라도)
+    assert fake_openbao.requests == []
+
+
+@pytest.mark.spec("HAG-010")
+def test_the_lookup_returns_the_checker_from_openbao(fake_openbao):
+    fake_openbao.set("inventory", "assets/host-b", _doc(enabled=True, o2_health_checker=True))
+    out = _run(fake_openbao, ["all"], openbao=True, servers=["host-a"])
+    assert out["checker"] == "host-b" and out["hosts"]["host-b"]["o2_health_checker_source"] == "openbao"
+
+
+@pytest.mark.spec("HAG-011")
+def test_the_asset_schema_accepts_a_bool_o2_health_checker_and_rejects_others():
+    import sys
+
+    from _helpers import ROOT_DIR
+
+    sys.path.insert(0, str(ROOT_DIR / "scripts"))
+    import openbao_validation as ov
+
+    base = {"description": "Fake host", "type": "server"}
+    for value in (True, False):
+        doc = {**base, "host_agents": {"enabled": True, "o2_health_checker": value}}
+        assert not ov.validate_document("inventory/assets/host-a", doc), value
+    for value in ("yes", 1, None):
+        doc = {**base, "host_agents": {"enabled": True, "o2_health_checker": value}}
+        assert ov.validate_document("inventory/assets/host-a", doc), value
+
+
 @pytest.mark.spec("HAG-007")
 def test_the_asset_schema_accepts_host_agents_and_requires_enabled():
     import sys

@@ -31,7 +31,8 @@ SECRETS = {
 }
 DUMP = (
     "{{ {'inputs': host_agents_inputs, 'secrets': host_agents_secrets, 'services': host_agents_services,"
-    " 'tcpcheck_roster': otel_tcpcheck_roster} | to_json }}"
+    " 'tcpcheck_roster': otel_tcpcheck_roster,"
+    " 'o2_health_checker': host_agents_o2_health_checker | default(None)} | to_json }}"
 )
 
 
@@ -53,8 +54,8 @@ def clone_host(fake, name, secrets=SECRETS, agents=None, host_agents=None):
         fake.set("secrets", f"assets/{name}/agents", secrets)
 
 
-def entry_inventory(tmp_path, hosts, *, excluded=(), others=(), source="openbao", local_docs=None):
-    """servers 그룹(hosts), host_agents_excluded 그룹, servers 밖 호스트(others).
+def entry_inventory(tmp_path, hosts, *, excluded=(), others=(), source="openbao", local_docs=None, checker=None):
+    """servers 그룹(hosts), host_agents_excluded 그룹, servers 밖 호스트(others). ``checker``는 all 변수 host_agents_o2_health_checker.
 
     운영 인벤토리처럼 `host_agents_openbao`는 all 변수다(인벤토리에 없고 OpenBao에만 있는 호스트도 같은 모드로 돈다).
     로컬 연결의 시험 호스트는 이 머신이다: sudo 없이 돌고(become 끔), 변경 단계는 tags=always로 건너뛴다(run_entry).
@@ -62,6 +63,8 @@ def entry_inventory(tmp_path, hosts, *, excluded=(), others=(), source="openbao"
     all_vars = {"ansible_connection": "local", "ansible_become": False}
     if source == "openbao":
         all_vars["host_agents_openbao"] = {}
+    if checker is not None:
+        all_vars["host_agents_o2_health_checker"] = checker
 
     def host_vars(h):
         return {"host_agents_local_docs": (local_docs or {}).get(h, {})} if source == "local" else {}

@@ -34,7 +34,8 @@
         fail_msg: "target_hosts가 필요합니다(-e target_hosts=host-a,host-b). 비워 두면 대상이 모든 서버로 넓어질 수 있어 실행하지 않습니다."
         quiet: true
 
-    - name: Resolve enabled and tcpcheck of every candidate host (env > OpenBao > inventory)
+    # 검사 호스트(o2_health_checker)도 같은 순서다(HAG-010). 인벤토리 층은 all 변수 host_agents_o2_health_checker(호스트 이름)다.
+    - name: Resolve enabled, tcpcheck and o2_health_checker of every candidate host (env > OpenBao > inventory)
       ansible.builtin.set_fact:
         _host_agents_roster: >-
           {{ lookup('ppzxc.provisioning.host_agents_roster', *_target_tokens,
@@ -44,7 +45,8 @@
                     excluded=groups['host_agents_excluded'] | default([]),
                     tcpcheck_excluded=groups['tcpcheck_excluded'] | default([]),
                     env=host_agents_roster | default({}),
-                    env_tcpcheck_excluded=host_agents_tcpcheck_excluded | default([])) }}
+                    env_tcpcheck_excluded=host_agents_tcpcheck_excluded | default([]),
+                    checker=host_agents_o2_health_checker | default('')) }}
       check_mode: false
 
     - name: Report the selected and the skipped hosts
@@ -67,6 +69,8 @@
         name: "{{ item }}"
         groups: [host_agents_targets]
         otel_tcpcheck_roster: "{{ _host_agents_roster.tcpcheck }}"
+        # 해석 결과(대상 전체에 같은 값, HAG-012). 롤(otel_tcpcheck_enabled, 헬스 타이머)이 이 변수를 그대로 쓴다.
+        host_agents_o2_health_checker: "{{ _host_agents_roster.checker }}"
         # 인벤토리에 없는 호스트도 OpenBao 모드를 따르게 한다(있는 호스트는 자기 값을 그대로 쓴다).
         host_agents_openbao: >-
           {{ ((hostvars[item].host_agents_openbao
