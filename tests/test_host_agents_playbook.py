@@ -149,7 +149,10 @@ def test_two_checkers_fail_before_any_host_is_touched(tmp_path, servers):
 @pytest.mark.spec("HAG-012")
 @pytest.mark.parametrize(
     ("env", "expected"),
-    [({}, "host-n1"), ({"host-n1": {"o2_health_checker": False}, "host-x": {"o2_health_checker": True}}, "host-x")],
+    [
+        ({}, "host-n1"),
+        ({"host-n1": {"o2_health_checker": False}, "host-x": {"enabled": True, "o2_health_checker": True}}, "host-x"),
+    ],
 )
 def test_local_mode_resolves_the_checker_from_env_then_the_inventory(tmp_path, fake_openbao, env, expected):
     clone_host(fake_openbao, "host-n1")

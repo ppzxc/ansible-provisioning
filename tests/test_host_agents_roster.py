@@ -271,6 +271,15 @@ def test_two_or_more_checkers_fail_naming_the_hosts():
 
 
 @pytest.mark.spec("HAG-011")
+def test_a_checker_that_is_not_enabled_fails_naming_the_host():
+    """enabled:false인 호스트는 대상이 아니라 tcp_check·헬스 타이머가 조용히 사라진다. 모순이라 실패시킨다."""
+    docs = {"host-a": _doc(enabled=False, o2_health_checker=True)}
+    with pytest.raises(RosterError, match="host-a") as err:
+        _checker(docs)
+    assert "enabled" in str(err.value)
+
+
+@pytest.mark.spec("HAG-011")
 @pytest.mark.parametrize(
     ("docs", "env"),
     [
@@ -289,8 +298,10 @@ def test_the_lookup_returns_the_checker_in_local_mode_by_env_then_inventory(fake
     out = _run(fake_openbao, ["servers"], groups={"servers": ["host-a"]}, servers=["host-a"], checker="host-a")
     assert out["checker"] == "host-a"
     env = {"host-a": {"o2_health_checker": False}, "host-z": {"o2_health_checker": True}}
-    out = _run(fake_openbao, ["host-a"], servers=["host-a"], checker="host-a", env=env)
-    assert out["checker"] == "host-z"  # env 층은 로컬 모드에서도 인벤토리를 이긴다(대상이 아닌 호스트라도)
+    out = _run(fake_openbao, ["host-a"], servers=["host-a", "host-z"], checker="host-a", env=env)
+    assert (
+        out["checker"] == "host-z"
+    )  # env 층은 로컬 모드에서도 인벤토리를 이긴다(대상이 아닌 호스트라도 enabled면 된다)
     assert fake_openbao.requests == []
 
 

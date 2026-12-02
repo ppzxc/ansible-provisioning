@@ -100,6 +100,11 @@ def resolve_roster(
     checkers = sorted(n for n, h in hosts.items() if h["o2_health_checker"])
     if len(checkers) > 1:
         problems.append(f"검사 호스트(o2_health_checker)는 한 대여야 합니다({', '.join(checkers)})")
+    problems += [
+        f"{n}: 검사 호스트(o2_health_checker)인데 enabled가 아니라 tcp_check·헬스 타이머가 어느 호스트에도 붙지 않습니다"
+        for n in checkers
+        if not hosts[n]["enabled"]
+    ]
     if problems:
         raise RosterError("Host Agents 대상 해석 실패 — " + "; ".join(problems))
     return {"hosts": hosts, "checker": checkers[0] if checkers else ""}
