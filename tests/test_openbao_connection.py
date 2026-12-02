@@ -24,9 +24,6 @@ from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connect
     python_interpreter as openbao_python_interpreter,
 )
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connection import (
-    ssh_common_args as openbao_ssh_common_args,
-)
-from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connection import (
     ssh_proxy_command as openbao_ssh_proxy_command,
 )
 
@@ -254,13 +251,6 @@ def test_every_hop_has_a_connect_timeout_and_a_proxy_command_without_hops_is_a_c
     assert "ConnectTimeout=5" in openbao_ssh_proxy_command(hops, ["/k"], "192.0.2.30", 22)
     with pytest.raises(Exception, match="경유지가 하나 이상"):
         openbao_ssh_proxy_command([], [], "192.0.2.30", 22)
-
-
-@pytest.mark.spec("BAO-013")
-def test_common_args_wrap_the_proxy_command_and_are_empty_without_hops():
-    assert openbao_ssh_common_args([], [], "192.0.2.30", 22) == ""
-    args = openbao_ssh_common_args([_hop("a", "192.0.2.21", 22, "u1")], ["/k/1"], "192.0.2.30", 22)
-    assert args.startswith("-o 'ProxyCommand=") and "192.0.2.21" in args
 
 
 @pytest.mark.spec("BAO-013")
@@ -619,7 +609,6 @@ def test_a_non_bool_legacy_algorithms_value_fails_with_the_host_name(env, endpoi
 
 @pytest.mark.spec("BAO-017")
 def test_ssh_options_append_the_legacy_algorithms_after_the_proxy_command_and_are_unchanged_without_them():
-    import shlex
 
     hops = [_hop("a", "192.0.2.21", 22, "u1")]
     assert ssh_options([], [], "192.0.2.30", 22, False) == []
@@ -628,10 +617,6 @@ def test_ssh_options_append_the_legacy_algorithms_after_the_proxy_command_and_ar
     assert ssh_options(hops, ["/k/1"], "192.0.2.30", 22, False) == proxy
     both = ssh_options(hops, ["/k/1"], "192.0.2.30", 22, True)
     assert both == proxy + LEGACY
-    # 접속 인자 문자열은 같은 목록을 셸 인용으로 이은 것이다(따옴표가 깨지지 않고 되돌아온다)
-    args = openbao_ssh_common_args(hops, ["/k/1"], "192.0.2.30", 22, True)
-    assert shlex.split(args) == both
-    assert openbao_ssh_common_args(hops, ["/k/1"], "192.0.2.30", 22) == shlex.join(proxy)  # 기본은 지금과 같다
 
 
 @pytest.mark.spec("BAO-017")

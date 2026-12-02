@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ansible.errors import AnsibleError
+from ansible_collections.ppzxc.provisioning.plugins.module_utils.precedence import first_set
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.raw_provisioning import SSH_LEGACY_ALGORITHMS
 
 Read = Callable[..., Any]
@@ -190,18 +191,17 @@ def legacy_algorithms(host: str, env: Any, endpoint: Any, inventory: Any) -> boo
         raise ConnectionResolutionError(
             f"'{host}': Extra variable ssh_legacy_algorithms_override는 호스트 → bool 맵이어야 합니다"
         )
-    layers = (
-        ("Extra variable ssh_legacy_algorithms_override", (env or {}).get(host)),
-        ("Endpoint legacy_algorithms", endpoint),
-        ("인벤토리 호스트 변수 ssh_legacy_algorithms", inventory),
+    value, source = first_set(
+        [
+            ("Extra variable ssh_legacy_algorithms_override", (env or {}).get(host)),
+            ("Endpoint legacy_algorithms", endpoint),
+            ("인벤토리 호스트 변수 ssh_legacy_algorithms", inventory),
+        ],
+        ("기본값", False),
     )
-    for source, value in layers:
-        if value is None:
-            continue
-        if not isinstance(value, bool):
-            raise ConnectionResolutionError(f"'{host}'의 {source} 값은 true 또는 false여야 합니다: {value!r}")
-        return value
-    return False
+    if not isinstance(value, bool):
+        raise ConnectionResolutionError(f"'{host}'의 {source} 값은 true 또는 false여야 합니다: {value!r}")
+    return value
 
 
 def host_connections(
@@ -306,13 +306,6 @@ def ssh_options(
     """
     out = ["-o", "ProxyCommand=" + ssh_proxy_command(hops, key_files, host, port)] if hops else []
     return out + (list(SSH_LEGACY_ALGORITHMS) if legacy else [])
-
-
-def ssh_common_args(
-    hops: Sequence[Mapping[str, Any]], key_files: Sequence[str], host: str, port: Any, legacy: bool = False
-) -> str:
-    """``ansible_ssh_common_args`` 값(``ssh_options``를 셸 인용으로 이은 것). 옵션이 없으면 빈 문자열."""
-    return shlex.join(ssh_options(hops, key_files, host, port, legacy))
 
 
 def python_interpreter_problem(value: Any) -> str | None:

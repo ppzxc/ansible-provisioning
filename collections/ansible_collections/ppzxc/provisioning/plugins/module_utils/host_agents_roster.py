@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from ansible_collections.ppzxc.provisioning.plugins.module_utils.precedence import first_set
+
 DOC_PREFIX = "assets"
 FIELDS = ("enabled", "tcpcheck", "o2_health_checker")
 
@@ -35,12 +37,6 @@ def _validate(name: str, value: Any, where: str, require_enabled: bool) -> list[
     if unknown:
         problems.append(f"{name}: {where}에 알 수 없는 키가 있습니다({', '.join(map(str, unknown))})")
     return problems
-
-
-def _first(layers: Sequence[tuple[str, Any]], last: tuple[str, Any]) -> tuple[Any, str]:
-    """위 층부터 값이 있는(None이 아닌) 첫 층의 (값, 출처). 없으면 ``last``."""
-    source, value = next(((s, v) for s, v in layers if v is not None), last)
-    return value, source
 
 
 def resolve_roster(
@@ -73,11 +69,11 @@ def resolve_roster(
         env_ha: Mapping[str, Any] = env.get(name) or {}
         doc_ha = doc_ha if has_doc else {}
 
-        enabled, enabled_source = _first(
+        enabled, enabled_source = first_set(
             [("env", env_ha.get("enabled")), ("openbao", doc_ha.get("enabled"))],
             ("inventory", name in servers and name not in excluded),
         )
-        tcpcheck, tcpcheck_source = _first(
+        tcpcheck, tcpcheck_source = first_set(
             [
                 ("env", False if name in env_tcpcheck_excluded else env_ha.get("tcpcheck")),
                 ("openbao", doc_ha.get("tcpcheck")),
@@ -85,7 +81,7 @@ def resolve_roster(
             ],
             ("default", True),
         )
-        o2, o2_source = _first(
+        o2, o2_source = first_set(
             [
                 ("env", env_ha.get("o2_health_checker")),
                 ("openbao", doc_ha.get("o2_health_checker")),

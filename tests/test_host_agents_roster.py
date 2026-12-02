@@ -3,6 +3,7 @@
 순수 함수(`resolve_roster`, `select_targets`)와 OpenBao를 읽는 lookup(`host_agents_roster`)을 가짜 OpenBao로 본다.
 """
 
+import openbao_validation as ov
 import pytest
 from ansible.errors import AnsibleError
 from ansible_collections.ppzxc.provisioning.plugins.lookup import host_agents_roster as lookup_mod
@@ -302,13 +303,6 @@ def test_the_lookup_returns_the_checker_from_openbao(fake_openbao):
 
 @pytest.mark.spec("HAG-011")
 def test_the_asset_schema_accepts_a_bool_o2_health_checker_and_rejects_others():
-    import sys
-
-    from _helpers import ROOT_DIR
-
-    sys.path.insert(0, str(ROOT_DIR / "scripts"))
-    import openbao_validation as ov
-
     base = {"description": "Fake host", "type": "server"}
     for value in (True, False):
         doc = {**base, "host_agents": {"enabled": True, "o2_health_checker": value}}
@@ -320,13 +314,6 @@ def test_the_asset_schema_accepts_a_bool_o2_health_checker_and_rejects_others():
 
 @pytest.mark.spec("HAG-007")
 def test_the_asset_schema_accepts_host_agents_and_requires_enabled():
-    import sys
-
-    from _helpers import ROOT_DIR
-
-    sys.path.insert(0, str(ROOT_DIR / "scripts"))
-    import openbao_validation as ov
-
     base = {"description": "Fake host", "type": "server"}
     ok = ov.validate_document("inventory/assets/host-a", {**base, "host_agents": {"enabled": True, "tcpcheck": False}})
     assert not ok, [v.format() for v in ok]
