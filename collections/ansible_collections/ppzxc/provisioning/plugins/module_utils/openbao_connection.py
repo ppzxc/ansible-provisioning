@@ -27,6 +27,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ansible.errors import AnsibleError
+from ansible_collections.ppzxc.provisioning.plugins.module_utils.raw_provisioning import SSH_LEGACY_ALGORITHMS
 
 Read = Callable[..., Any]
 
@@ -175,11 +176,36 @@ def resolve(read: Read, asset: str, preference: Sequence[str], credential: str |
         # identity가 없어도 ssh_key Credential로 로그인하면 키 접속이라 예외가 아니다.
         "password_auth_exception": ep["protocol"] == "ssh" and not ep.get("identity") and login["mode"] == "password",
         "via": _via_chain(read, ep.get("via")),
+        # 이 Endpoint 자신의 값(없으면 None). 경유지 Endpoint의 값은 보지 않는다. 최종 값은 legacy_algorithms()가 정한다.
+        "legacy_algorithms": ep.get("legacy_algorithms"),
     }
 
 
+def legacy_algorithms(host: str, env: Any, endpoint: Any, inventory: Any) -> bool:
+    """SSH 구식 알고리즘을 쓸지: env(호스트 → bool 맵) > Endpoint ``legacy_algorithms`` > 인벤토리 > false.
+
+    None은 값 없음이다. 값은 bool만 받는다(``"yes"``·``"true"``·1은 호스트 이름을 담아 실패).
+    """
+    if env is not None and not isinstance(env, Mapping):
+        raise ConnectionResolutionError(
+            f"'{host}': Extra variable ssh_legacy_algorithms는 호스트 → bool 맵이어야 합니다"
+        )
+    layers = (
+        ("Extra variable ssh_legacy_algorithms", (env or {}).get(host)),
+        ("Endpoint legacy_algorithms", endpoint),
+        ("인벤토리 호스트 변수 ssh_legacy_algorithms", inventory),
+    )
+    for source, value in layers:
+        if value is None:
+            continue
+        if not isinstance(value, bool):
+            raise ConnectionResolutionError(f"'{host}'의 {source} 값은 true 또는 false여야 합니다: {value!r}")
+        return value
+    return False
+
+
 def host_connections(
-    read: Read, asset: str, preference: Sequence[str], requires_access: bool = False
+    read: Read, asset: str, preference: Sequence[str], requires_access: bool = False, legacy: Any = None
 ) -> dict[str, Any]:
     """호스트 하나의 접속 해석 묶음: Asset 문서, 관리·부트스트랩 연결.
 
@@ -187,7 +213,11 @@ def host_connections(
     읽지 않는다. 관리 Credential 이름은 ``access.admin_credentials``의 첫째, 부트스트랩은
     ``access.bootstrap_credential``이다(둘 다 없으면 관리 연결은 Endpoint 기본 Credential, 부트스트랩 연결은 비어 있다).
     ``requires_access``(프로비저닝 대상)면 access 절이 없을 때 연결을 해석하기 전에 실패한다.
+
+    ``legacy``는 Ansible 변수 ``ssh_legacy_algorithms``의 값이다. Extra variable(맵)과 인벤토리 호스트 변수(bool)가 같은
+    이름이라 Ansible이 둘을 합쳐 하나만 준다: 맵이면 env 층, 아니면 인벤토리 층이다(맵이 있으면 인벤토리 값은 가려진다).
     """
+    env, inventory = (legacy, None) if isinstance(legacy, Mapping) else (None, legacy)
     doc = read(f"inventory/assets/{asset}")
     access = doc.get("access") or {}
     admin = next(iter(access.get("admin_credentials") or []), "") or ""
@@ -197,12 +227,15 @@ def host_connections(
             f"[ACCESS-MISSING] '{asset}'의 Asset 문서(inventory/assets/{asset})에 access.admin_credentials 또는 "
             "access.bootstrap_credential이 없습니다. 프로비저닝 대상은 access 절이 필수입니다(실행 변수로 대신 줄 수 없습니다)."
         )
+    admin_conn = resolve(read, asset, preference, admin or None)
     return {
         "asset": doc,
         "admin_credential": admin,
         "bootstrap_credential": boot,
-        "admin": resolve(read, asset, preference, admin or None),
+        "admin": admin_conn,
         "bootstrap": resolve(read, asset, preference, boot) if boot else {},
+        # 관리·부트스트랩은 같은 Endpoint라 값이 같다
+        "legacy_algorithms": legacy_algorithms(asset, env, admin_conn["legacy_algorithms"], inventory),
         # 선언된 관리 계정 이름은 항상 준다(삭제 대상 충돌 검사가 계정 목록 없이도 관리 계정을 지킨다).
         "admin_names": [
             _credential(read, asset, n).get("username") or "" for n in (access.get("admin_credentials") or [])
@@ -259,11 +292,22 @@ def ssh_proxy_command(hops: Sequence[Mapping[str, Any]], key_files: Sequence[str
     return reach(len(hops), host, port)
 
 
-def ssh_common_args(hops: Sequence[Mapping[str, Any]], key_files: Sequence[str], host: str, port: Any) -> str:
-    """``ansible_ssh_common_args`` 값. 경유지가 없으면 빈 문자열."""
-    if not hops:
-        return ""
-    return "-o " + shlex.quote("ProxyCommand=" + ssh_proxy_command(hops, key_files, host, port))
+def ssh_options(
+    hops: Sequence[Mapping[str, Any]], key_files: Sequence[str], host: str, port: Any, legacy: bool = False
+) -> list[str]:
+    """ssh 접속 옵션(argv 조각): 경유지가 있으면 ProxyCommand, ``legacy``면 구식 알고리즘(최종 호스트에만).
+
+    프로브 argv와 ``ansible_ssh_common_args``(``shlex.join``)가 이 목록 하나에서 나온다. 둘 다 없으면 빈 목록.
+    """
+    out = ["-o", "ProxyCommand=" + ssh_proxy_command(hops, key_files, host, port)] if hops else []
+    return out + (list(SSH_LEGACY_ALGORITHMS) if legacy else [])
+
+
+def ssh_common_args(
+    hops: Sequence[Mapping[str, Any]], key_files: Sequence[str], host: str, port: Any, legacy: bool = False
+) -> str:
+    """``ansible_ssh_common_args`` 값(``ssh_options``를 셸 인용으로 이은 것). 옵션이 없으면 빈 문자열."""
+    return shlex.join(ssh_options(hops, key_files, host, port, legacy))
 
 
 def python_interpreter_problem(value: Any) -> str | None:

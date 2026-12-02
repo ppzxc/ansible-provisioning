@@ -31,6 +31,11 @@ options:
     description: true면 Asset 문서에 access 절이 없을 때 [ACCESS-MISSING]으로 실패한다(프로비저닝 대상).
     type: bool
     default: false
+  legacy:
+    description:
+      - 변수 C(ssh_legacy_algorithms)의 값. 맵이면 Extra variable(호스트 → bool), 아니면 인벤토리 호스트 변수(bool)다.
+      - 결과의 C(legacy_algorithms)는 env > Endpoint C(legacy_algorithms) > 인벤토리 > false로 정한 bool이다.
+    default: null
 """
 
 
@@ -42,7 +47,10 @@ class LookupModule(LookupBase):  # type: ignore[misc]
             raise ConnectionResolutionError("preference(Endpoint 선호 순서 목록)가 필요합니다")
         requires = bool(kwargs.get("requires_access", False))
         try:
-            return [host_connections(reader.read, str(t), preference_list(preference), requires) for t in terms]
+            return [
+                host_connections(reader.read, str(t), preference_list(preference), requires, kwargs.get("legacy"))
+                for t in terms
+            ]
         except ConnectionResolutionError as exc:
             display.error(str(exc))
             raise

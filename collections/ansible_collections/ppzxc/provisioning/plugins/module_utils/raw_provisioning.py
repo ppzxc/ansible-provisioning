@@ -25,6 +25,11 @@ def raw_sha256(content):
     return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
+# CentOS 6 sshd (OpenSSH 5.3) offers only ssh-rsa/ssh-dss host keys, which OpenSSH 8.8+ disables
+# by default; '+' appends it so modern hosts still negotiate their stronger algorithms first.
+# Shared with the connection resolution (openbao_connection.ssh_options, Endpoint legacy_algorithms).
+SSH_LEGACY_ALGORITHMS = ("-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa")
+
 PROBE_MARKER = "__RAW_PROBE__"
 READ_BEGIN = "__RAW_BEGIN__"
 READ_END = "__RAW_END__"
@@ -138,9 +143,7 @@ def raw_scp_argv(src, dest, host, port, user, key, password_auth=False):
         raise ValueError("unsafe remote scp path: %r" % (dest,))
     host = str(host)
     target = "[%s]" % host if ":" in host else host
-    # CentOS 6 sshd (OpenSSH 5.3) offers only ssh-rsa/ssh-dss host keys, which OpenSSH 8.8+ disables
-    # by default; '+' appends it so modern hosts still negotiate their stronger algorithms first.
-    legacy = ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa"]
+    legacy = list(SSH_LEGACY_ALGORITHMS)
     if not key:
         return (
             ["sshpass", "-e", "scp", "-q", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
