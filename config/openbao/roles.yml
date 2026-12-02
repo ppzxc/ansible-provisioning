@@ -1,0 +1,19 @@
+# 복구용 기록이다. OpenBao(namespace infra)에 자동 반영되지 않는다. 바꿀 때는 이 파일과 OpenBao를 같이 고친다.
+# 이 프로젝트(Host Agents)가 쓰는 AppRole만 적는다. 다른 AppRole과 정책은 여기서 관리하지 않는다.
+# 적용 예: bao write auth/approle/role/host_agents_v2 token_policies=... token_ttl=1800 token_max_ttl=7200 \
+#   secret_id_ttl=15552000 token_bound_cidrs=... secret_id_bound_cidrs=...
+roles:
+  host_agents_v2:
+    # 출발지는 Semaphore runner 한 대로 묶는다. 값은 환경마다 달라서 가명(RFC 5737)으로 적는다.
+    bound_cidr: 192.0.2.10
+    token_policies:
+      - inventory-base
+      - connect
+      - asset-agents
+      - openobserve-ingest
+      - alert-notify
+      - host-agents-roster
+    token_ttl: 1800
+    token_max_ttl: 7200
+    secret_id_ttl: 15552000
+    secret_id_num_uses: 0
