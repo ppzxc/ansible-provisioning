@@ -76,7 +76,7 @@ host_agents:
 - `o2_health_checker`의 env는 `host_agents_roster`의 호스트별 값이고, 인벤토리 층은 `all` 변수 `host_agents_o2_health_checker`(호스트 이름 하나)다.
   group·host 수준 변수는 해석 플레이(localhost)가 보지 못하므로 `all` 변수로만 준다. Extra variable `host_agents_o2_health_checker`를 직접 주면 해석 결과를 대상 전체에서 덮어쓴다.
 - **SSH 구식 알고리즘**(호스트 키가 `ssh-rsa`뿐인 오래된 호스트): ssh Endpoint의 `legacy_algorithms: true`가 접속 인자와 SSH 프로브에
-  `-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`를 붙인다. env > OpenBao > 인벤토리: Extra variable `ssh_legacy_algorithms`(`{host-a: true}`) > Endpoint 필드 > 호스트 변수 `ssh_legacy_algorithms`.
+  `-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`를 붙인다. env > OpenBao > 인벤토리: Extra variable `ssh_legacy_algorithms_override`(`{host-a: true}`) > Endpoint 필드 > 호스트 변수 `ssh_legacy_algorithms`.
 - **전환 기간**: 문서에 `host_agents` 객체가 없는 호스트는 인벤토리 그룹이 정한다(`servers` 중 `host_agents_excluded`가 아닌 것, `tcpcheck_excluded`는 `tcpcheck: false`).
   모든 호스트에 객체를 시딩하면 인벤토리의 그룹을 걷어낸다.
 - 시딩 주의: KV v2는 문서 **전체를 교체**한다. 기존 문서를 읽어 `host_agents`만 더해 쓰고, 쓴 뒤 다른 필드가 그대로인지 비교한다. 쓰기 전 문서를 백업한다.

@@ -15,7 +15,7 @@ Host Agents의 설정은 모두 OpenBao에서 읽는데 대상(어느 호스트�
   문서에 객체가 없는 호스트는 전환 기간 동안 인벤토리 그룹이 정한다. 시딩이 끝나면 인벤토리에서 그룹을 걷어낸다.
 - **모든 변수는 같은 순서로 해석한다**: 호스트별·필드별로 env(Extra variable) > OpenBao > 인벤토리이고, 마지막이 기본값이다. 새 호스트별 설정은 이 순서를 따른다.
   이 순서를 따르는 설정은 `enabled`·`tcpcheck`, 검사하는 호스트(`host_agents.o2_health_checker`, 인벤토리 층은 `all` 변수 `host_agents_o2_health_checker`),
-  SSH 구식 알고리즘(ssh Endpoint의 `legacy_algorithms`, env는 Extra variable `ssh_legacy_algorithms`, 인벤토리 층은 호스트 변수 `ssh_legacy_algorithms`)이다.
+  SSH 구식 알고리즘(ssh Endpoint의 `legacy_algorithms`, env는 Extra variable `ssh_legacy_algorithms_override`, 인벤토리 층은 호스트 변수 `ssh_legacy_algorithms`)이다.
   검사하는 호스트는 해석 결과가 한 대여야 하고, 2대 이상이면 실패한다.
 - 진입점 Play 0이 대상을 해석해 `add_host`로 그룹 `host_agents_targets`에 모은다. 인벤토리에 없는 호스트도 대상이 된다. 대상이 0대면 실패한다.
 - 해석은 OpenBao의 `inventory/metadata/assets/` 목록과 각 Asset 문서(시크릿 아님)를 읽는다. AppRole에 목록 권한이 필요하다.

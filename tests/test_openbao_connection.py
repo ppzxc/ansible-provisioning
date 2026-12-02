@@ -641,8 +641,8 @@ def test_host_connections_resolve_legacy_algorithms_from_the_setting_and_the_fin
     assert host_connections(r, "host-a", ["ssh"], legacy=True)["legacy_algorithms"] is True  # 인벤토리(bool)
     store["inventory/assets/host-a/endpoints"]["ssh"]["legacy_algorithms"] = True
     assert host_connections(r, "host-a", ["ssh"], legacy=False)["legacy_algorithms"] is True  # OpenBao > 인벤토리
-    assert host_connections(r, "host-a", ["ssh"], legacy={"host-a": False})["legacy_algorithms"] is False  # env(맵)
-    assert host_connections(r, "host-a", ["ssh"], legacy={"host-b": False})["legacy_algorithms"] is True
+    assert host_connections(r, "host-a", ["ssh"], legacy_env={"host-a": False})["legacy_algorithms"] is False  # env(맵)
+    assert host_connections(r, "host-a", ["ssh"], legacy_env={"host-b": False})["legacy_algorithms"] is True
     # 경유지 Endpoint의 값은 최종 호스트에 쓰지 않는다(host-c는 host-a를 경유한다)
     assert host_connections(r, "host-c", ["ssh"])["legacy_algorithms"] is False
 

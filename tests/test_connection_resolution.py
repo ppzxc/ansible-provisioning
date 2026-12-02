@@ -472,7 +472,7 @@ def test_legacy_algorithms_reach_the_probe_and_the_common_args_from_openbao_over
 def test_the_env_map_beats_openbao_per_host_and_without_any_value_nothing_changes(tmp_path, fake_openbao):
     _set_endpoint_legacy(fake_openbao, "host-a", True)
     res, out, calls = run_resolve(
-        tmp_path, fake_openbao, ["host-a", "host-b"], extra_vars={"ssh_legacy_algorithms": {"host-a": False}}
+        tmp_path, fake_openbao, ["host-a", "host-b"], extra_vars={"ssh_legacy_algorithms_override": {"host-a": False}}
     )
     assert res.returncode == 0, res.stdout + res.stderr
     assert out["host-a"]["common_args"] == "" and out["host-b"]["common_args"] == ""

@@ -33,8 +33,11 @@ options:
     default: false
   legacy:
     description:
-      - 변수 C(ssh_legacy_algorithms)의 값. 맵이면 Extra variable(호스트 → bool), 아니면 인벤토리 호스트 변수(bool)다.
-      - 결과의 C(legacy_algorithms)는 env > Endpoint C(legacy_algorithms) > 인벤토리 > false로 정한 bool이다.
+      - 인벤토리 호스트 변수 C(ssh_legacy_algorithms)의 값(bool).
+      - 결과의 C(legacy_algorithms)는 C(legacy_env) > Endpoint C(legacy_algorithms) > C(legacy) > false로 정한 bool이다.
+    default: null
+  legacy_env:
+    description: Extra variable C(ssh_legacy_algorithms_override)의 값(호스트 -> bool 맵).
     default: null
 """
 
@@ -48,7 +51,14 @@ class LookupModule(LookupBase):  # type: ignore[misc]
         requires = bool(kwargs.get("requires_access", False))
         try:
             return [
-                host_connections(reader.read, str(t), preference_list(preference), requires, kwargs.get("legacy"))
+                host_connections(
+                    reader.read,
+                    str(t),
+                    preference_list(preference),
+                    requires,
+                    legacy=kwargs.get("legacy"),
+                    legacy_env=kwargs.get("legacy_env"),
+                )
                 for t in terms
             ]
         except ConnectionResolutionError as exc:

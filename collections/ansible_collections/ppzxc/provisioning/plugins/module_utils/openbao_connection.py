@@ -188,10 +188,10 @@ def legacy_algorithms(host: str, env: Any, endpoint: Any, inventory: Any) -> boo
     """
     if env is not None and not isinstance(env, Mapping):
         raise ConnectionResolutionError(
-            f"'{host}': Extra variable ssh_legacy_algorithms는 호스트 → bool 맵이어야 합니다"
+            f"'{host}': Extra variable ssh_legacy_algorithms_override는 호스트 → bool 맵이어야 합니다"
         )
     layers = (
-        ("Extra variable ssh_legacy_algorithms", (env or {}).get(host)),
+        ("Extra variable ssh_legacy_algorithms_override", (env or {}).get(host)),
         ("Endpoint legacy_algorithms", endpoint),
         ("인벤토리 호스트 변수 ssh_legacy_algorithms", inventory),
     )
@@ -205,7 +205,13 @@ def legacy_algorithms(host: str, env: Any, endpoint: Any, inventory: Any) -> boo
 
 
 def host_connections(
-    read: Read, asset: str, preference: Sequence[str], requires_access: bool = False, legacy: Any = None
+    read: Read,
+    asset: str,
+    preference: Sequence[str],
+    requires_access: bool = False,
+    *,
+    legacy: Any = None,
+    legacy_env: Any = None,
 ) -> dict[str, Any]:
     """호스트 하나의 접속 해석 묶음: Asset 문서, 관리·부트스트랩 연결.
 
@@ -214,10 +220,9 @@ def host_connections(
     ``access.bootstrap_credential``이다(둘 다 없으면 관리 연결은 Endpoint 기본 Credential, 부트스트랩 연결은 비어 있다).
     ``requires_access``(프로비저닝 대상)면 access 절이 없을 때 연결을 해석하기 전에 실패한다.
 
-    ``legacy``는 Ansible 변수 ``ssh_legacy_algorithms``의 값이다. Extra variable(맵)과 인벤토리 호스트 변수(bool)가 같은
-    이름이라 Ansible이 둘을 합쳐 하나만 준다: 맵이면 env 층, 아니면 인벤토리 층이다(맵이 있으면 인벤토리 값은 가려진다).
+    ``legacy``는 인벤토리 호스트 변수 ``ssh_legacy_algorithms``(bool), ``legacy_env``는 Extra variable
+    ``ssh_legacy_algorithms_override``(호스트 → bool 맵)다. 둘은 이름이 달라 서로 가리지 않는다.
     """
-    env, inventory = (legacy, None) if isinstance(legacy, Mapping) else (None, legacy)
     doc = read(f"inventory/assets/{asset}")
     access = doc.get("access") or {}
     admin = next(iter(access.get("admin_credentials") or []), "") or ""
@@ -235,7 +240,7 @@ def host_connections(
         "admin": admin_conn,
         "bootstrap": resolve(read, asset, preference, boot) if boot else {},
         # 관리·부트스트랩은 같은 Endpoint라 값이 같다
-        "legacy_algorithms": legacy_algorithms(asset, env, admin_conn["legacy_algorithms"], inventory),
+        "legacy_algorithms": legacy_algorithms(asset, legacy_env, admin_conn["legacy_algorithms"], legacy),
         # 선언된 관리 계정 이름은 항상 준다(삭제 대상 충돌 검사가 계정 목록 없이도 관리 계정을 지킨다).
         "admin_names": [
             _credential(read, asset, n).get("username") or "" for n in (access.get("admin_credentials") or [])
