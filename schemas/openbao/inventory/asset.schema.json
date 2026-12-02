@@ -121,6 +121,10 @@
         "tcpcheck": {
           "type": "boolean",
           "description": "서버 도달성(tcp_check) 검사 대상에 포함하는가(선택, 기본 true)."
+        },
+        "o2_health_checker": {
+          "type": "boolean",
+          "description": "검사하는 호스트(서버 도달성 tcp_check와 OpenObserve 헬스 타이머를 돌리는 한 대)인가(선택, 기본 false). true인 호스트가 2대 이상이면 실행이 실패한다."
         }
       },
       "required": [

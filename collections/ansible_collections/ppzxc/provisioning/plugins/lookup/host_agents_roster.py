@@ -14,7 +14,8 @@ name: host_agents_roster
 author: ppzxc
 short_description: Host Agents 대상 호스트와 서버 도달성 검사 대상
 description:
-  - C(target_hosts) 토큰(호스트 이름, 인벤토리 그룹 이름, C(all))을 풀어 호스트마다 C(enabled)·C(tcpcheck)을 해석한다.
+  - C(target_hosts) 토큰(호스트 이름, 인벤토리 그룹 이름, C(all))을 풀어 호스트마다 C(enabled)·C(tcpcheck)·C(o2_health_checker)를 해석한다.
+  - 결과의 C(checker)는 검사 호스트 이름(없으면 빈 문자열)이다. C(o2_health_checker)가 true인 호스트가 2대 이상이면 실패한다.
   - 우선순위는 env(C(env), C(env_tcpcheck_excluded)) > OpenBao Asset 문서의 C(host_agents) > 인벤토리 그룹이다.
   - C(openbao)가 true면 C(inventory/metadata/assets/)를 목록으로 읽고 각 Asset 문서를 한 번씩 읽는다. 시크릿은 읽지 않는다.
 options:
@@ -42,13 +43,17 @@ options:
     type: list
     default: []
   env:
-    description: Extra variable C(host_agents_roster). 호스트 -> C({enabled, tcpcheck}) 부분 재정의.
+    description: Extra variable C(host_agents_roster). 호스트 -> C({enabled, tcpcheck, o2_health_checker}) 부분 재정의.
     type: dict
     default: {}
   env_tcpcheck_excluded:
     description: Extra variable C(host_agents_tcpcheck_excluded). env 층의 C(tcpcheck:false).
     type: list
     default: []
+  checker:
+    description: 인벤토리 변수 C(host_agents_o2_health_checker)(호스트 이름 하나). 인벤토리 층의 C(o2_health_checker:true).
+    type: str
+    default: ""
 """
 
 
@@ -60,10 +65,12 @@ class LookupModule(LookupBase):  # type: ignore[misc]
         tcpcheck_excluded = list(kwargs.get("tcpcheck_excluded") or [])
         env = kwargs.get("env") or {}
         env_tcpcheck_excluded = list(kwargs.get("env_tcpcheck_excluded") or [])
+        checker = str(kwargs.get("checker") or "").strip()
         tokens = [str(t).strip() for t in terms if str(t).strip()]
 
         # 문서를 읽을 후보: OpenBao의 모든 Asset과 인벤토리·env·토큰이 이름으로 건드린 호스트
         names = set(servers) | set(excluded) | set(tcpcheck_excluded) | set(env) | set(env_tcpcheck_excluded)
+        names |= {checker} - {""}
         names |= {n for t in tokens for n in (groups.get(t) or [t]) if t != "all"}
         docs: dict[str, Any] = {}
         try:
@@ -79,6 +86,7 @@ class LookupModule(LookupBase):  # type: ignore[misc]
                 excluded=excluded,
                 tcpcheck_excluded=tcpcheck_excluded,
                 env_tcpcheck_excluded=env_tcpcheck_excluded,
+                checker=checker,
             )
         except core.RosterError as exc:
             display.error(str(exc))
@@ -90,6 +98,7 @@ class LookupModule(LookupBase):  # type: ignore[misc]
                 "hosts": hosts,
                 "targets": targets,
                 "skipped": skipped,
+                "checker": roster["checker"],
                 "tcpcheck": sorted(n for n, h in hosts.items() if h["enabled"] and h["tcpcheck"]),
             }
         ]
