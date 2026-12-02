@@ -515,6 +515,16 @@ def test_inventory_event_posts_host_and_deployed_at_to_backup_logs(tmp_path):
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", body[0]["deployed_at"])
 
 
+@pytest.mark.spec("BAK-062")
+def test_inventory_event_credential_is_read_from_openbao():
+    task = _task("[BAK-062]")
+    fact = task["ansible.builtin.set_fact"]["host_agents_ingest_auth"]
+    assert "ppzxc.provisioning.openbao_doc" in fact and "secrets/services/openobserve/ingest" in fact
+    assert task["no_log"] is True
+    when = str(task["when"])
+    assert "host_agents_openbao is defined" in when and "not ansible_check_mode" in when
+
+
 @pytest.mark.spec("BAK-060")
 def test_inventory_event_requires_the_controller_token():
     cond = _task("[BAK-060]")["ansible.builtin.assert"]["that"]
