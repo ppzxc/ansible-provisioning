@@ -12,8 +12,9 @@ restic은 단일 파일 `.bz2` 릴리스(`_deliver_format: bz2`), resticprofile�
 
 ## 태그와 실행 규칙
 
-- `agents_install`: 바이너리 전달, symlink 전환, 스케줄 활성화, repo 초기화(`BAK-050~052`), 등록 이벤트(`BAK-060·061`). `agents_config`: 자격증명·프로파일·훅·로그 회전 파일만 다시 쓴다.
+- `agents_install`: 바이너리 전달, symlink 전환, 스케줄 활성화, repo 초기화(`BAK-050~052`), 등록 이벤트(`BAK-060~062`). `agents_config`: 자격증명·프로파일·훅·로그 회전 파일만 다시 쓴다.
   repo 초기화와 등록 이벤트는 `agents_config`에 속하지 않으므로 설정만 재적용하는 실행은 설치·init·이벤트를 하지 않는다. `backup`: 둘 다(백업 에이전트만 설치와 설정).
+- 등록 이벤트의 컨트롤러 수집 자격(`host_agents_ingest_auth`: `username`·`password`)은 env(Extra variable) > OpenBao `secrets/services/openobserve/ingest`(`BAK-062`, OpenBao 모드) > 인벤토리 변수 순서로 정한다.
 - 롤은 `playbooks/host_agents.yml`의 적용 플레이에서 `monitoring` 다음에 돈다(OS 프로브·입력 해석이 `always`로 먼저 끝나 있어야 한다). 수집 단계와 무관하므로
   수집 단계 스위치(`enable_otelcol`)가 꺼져 있어도 그대로 적용된다(수집 토큰은 요구하지 않는다).
 - 프로파일은 새 resticprofile 바이너리의 `show`를 통과한 뒤에만 교체된다(`BAK-024`). 스케줄은 systemd timer(`Persistent=true`)이고 Rocky 8과 systemd가 아닌 호스트는 `cron.d`다.
@@ -88,6 +89,7 @@ RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽�
 | `BAK-052` | `Initialize the restic repository when it does not exist` | `tests/test_backup.py` |
 | `BAK-060` | `Assert the controller OpenObserve ingestion token exists` | `tests/test_backup.py` |
 | `BAK-061` | `Emit the job=inventory event to backup_logs` | `tests/test_backup.py` |
+| `BAK-062` | `Read the controller OpenObserve ingestion credential from OpenBao` | `tests/test_backup.py` |
 | `BAK-201` | `Check which conditional standard backup paths exist (raw, read-only)` | `tests/test_backup_raw.py` |
 | `BAK-202` | `Present the raw probe like the modern stat results` | `tests/test_backup_raw.py` |
 | `BAK-203` | `Ensure restic and result directories exist (raw)` | `tests/test_backup_raw.py` |

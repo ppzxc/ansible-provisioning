@@ -350,6 +350,18 @@
   tags: [agents_install, backup]
   block:
     # Deploy 한정(agents_config에 속하지 않음): Config 재적용은 등록 이벤트를 만들지 않는다. 마지막 태스크이므로 앞 단계가 모두 성공해야 등록된다.
+    # OpenBao 모드의 컨트롤러 수집 자격 출처. env(Extra variable host_agents_ingest_auth)가 있으면 set_fact가 그것을 덮지 못해 env가 이긴다.
+    - name: "[BAK-062] Read the controller OpenObserve ingestion credential from OpenBao"
+      ansible.builtin.set_fact:
+        host_agents_ingest_auth: "{{ lookup('ppzxc.provisioning.openbao_doc', 'secrets/services/openobserve/ingest', errors='warn', quiet=true) }}"
+      become: false
+      check_mode: false
+      no_log: true
+      when:
+        - backup_inventory_event_enabled | bool
+        - not ansible_check_mode
+        - host_agents_openbao is defined
+
     - name: "[BAK-060] Assert the controller OpenObserve ingestion token exists"
       ansible.builtin.assert:
         that:
