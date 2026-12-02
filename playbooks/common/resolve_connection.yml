@@ -12,6 +12,9 @@
 #   connection_endpoint_preference  Endpoint 이름 선호 순서 목록(기본 [ssh]). 첫 번째로 등록된 것만 쓴다.
 #   connection_requires_access      true면 Asset 문서에 access 절이 없을 때 실패한다(프로비저닝 대상).
 #   connection_hosts                대상 호스트 패턴(필수, 호출하는 playbook이 넘긴다).
+#   ssh_legacy_algorithms_override  선택. Extra variable, 호스트 → bool 맵(env 층).
+#   ssh_legacy_algorithms           선택. 인벤토리 호스트 변수(bool). 우선순위는 override > Endpoint legacy_algorithms >
+#                                   인벤토리 > false(BAO-017). 이름이 달라 서로 가리지 않는다.
 #
 # 네임스페이스·마운트·인증은 collection의 plugins/module_utils/openbao_reader.py 한 곳에서만 정한다. 이 파일에는 경로 접두사가 없다.
 # Host Agents는 계정 목록(accounts)과 삭제 계정을 쓰지 않는다: Operator 공개키 문서를 읽지 않는다.
@@ -93,7 +96,9 @@
         _host_res: >-
           {{ lookup('ppzxc.provisioning.openbao_host_connection', inventory_hostname,
                     preference=_connection_preference,
-                    requires_access=(connection_requires_access | default(false) | bool)) }}
+                    requires_access=(connection_requires_access | default(false) | bool),
+                    legacy=(ssh_legacy_algorithms | default(none)),
+                    legacy_env=(ssh_legacy_algorithms_override | default(none))) }}
       check_mode: false
       no_log: true
 
@@ -109,6 +114,7 @@
         _boot_summary: "{{ (_host_res.bootstrap | ppzxc.provisioning.openbao_connection_summary) if _host_res.bootstrap | length > 0 else {} }}"
         _admin_conn: "{{ _host_res.admin }}"
         _boot_conn: "{{ _host_res.bootstrap }}"
+        _ssh_legacy: "{{ _host_res.legacy_algorithms }}"
         _host_res: {}
       no_log: true
 
@@ -168,17 +174,17 @@
             _sk_passphrase: "{{ _hop.login.passphrase | default('') }}"
             _sk_append_to: _hop_key_paths
 
-        # ProxyCommand는 여기서 한 번만 만든다. 프로브(argv)와 Ansible 접속 인자(ansible_ssh_common_args)가 같은 값에서 나온다.
-        - name: Build the ssh ProxyCommand for the via chain
+        # ssh 접속 옵션(경유지 ProxyCommand, SSH 구식 알고리즘)은 여기서 한 번만 만든다. 프로브(argv)와 Ansible 접속 인자
+        # (ansible_ssh_common_args)가 같은 목록에서 나온다. 구식 알고리즘은 최종 호스트에만 붙고 경유지 각 단에는 붙지 않는다(BAO-017).
+        - name: Build the ssh options for the via chain and the legacy algorithms
           ansible.builtin.set_fact:
-            _ssh_proxy_command: >-
-              {{ (_admin_conn.via | ppzxc.provisioning.openbao_ssh_proxy_command(_hop_key_paths, _admin_conn.address, _admin_conn.port))
-              if (_admin_conn.via | length > 0) else '' }}
+            _ssh_options: >-
+              {{ _admin_conn.via | ppzxc.provisioning.openbao_ssh_options(_hop_key_paths, _admin_conn.address, _admin_conn.port, _ssh_legacy) }}
           no_log: true
 
-        - name: Derive the ansible_ssh_common_args from that ProxyCommand
+        - name: Derive the ansible_ssh_common_args from those options
           ansible.builtin.set_fact:
-            _ssh_common_args: "{{ ('-o ' ~ (('ProxyCommand=' ~ _ssh_proxy_command) | quote)) if (_ssh_proxy_command | length > 0) else '' }}"
+            _ssh_common_args: "{{ _ssh_options | map('quote') | join(' ') }}"
           no_log: true
 
         - name: Probe SSH connection using primary admin user credentials
@@ -187,7 +193,7 @@
               {{ ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '-o', 'StrictHostKeyChecking=no',
                   '-o', 'UserKnownHostsFile=/dev/null', '-o', 'IdentitiesOnly=yes', '-p', ansible_port | string,
                   '-i', _admin_key_tempfile.path]
-                 + (['-o', 'ProxyCommand=' ~ _ssh_proxy_command] if (_ssh_proxy_command | length > 0) else [])
+                 + _ssh_options
                  + [_admin_conn.login.username ~ '@' ~ ansible_host, 'echo OK'] }}
           register: _admin_ssh_probe
           changed_when: false
@@ -223,7 +229,7 @@
             ansible_python_interpreter: "{{ _access.python_interpreter | default('', true) | ppzxc.provisioning.openbao_python_interpreter }}"
           no_log: true
 
-        - name: Configure the ssh ProxyCommand for the via chain
+        - name: Configure the ssh options (via ProxyCommand, legacy algorithms)
           ansible.builtin.set_fact:
             ansible_ssh_common_args: "{{ _ssh_common_args }}"
           no_log: true
@@ -242,6 +248,7 @@
               "원격 접속 계정": "{{ _connection.username | default('') }} ({{ _connection.login_mode }})"
               "승격": "{{ _connection.become_method | default('없음', true) }}"
               "비밀번호 접속 예외": "{{ _connection.password_auth_exception }}"
+              "SSH 구식 알고리즘": "{{ _ssh_legacy }}"
 
       rescue:
         - name: Remove every temporary key this host staged before the failure

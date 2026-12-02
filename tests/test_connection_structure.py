@@ -98,10 +98,24 @@ def test_the_secret_bearing_resolution_bundle_is_taken_apart_and_emptied_in_one_
 
 
 @pytest.mark.spec("BAO-013")
-def test_the_proxy_command_is_built_once_and_both_the_probe_and_the_common_args_use_it():
+@pytest.mark.spec("BAO-017")
+def test_the_ssh_options_are_built_once_and_both_the_probe_and_the_common_args_use_them():
+    """ProxyCommand와 구식 알고리즘은 한 builder(openbao_ssh_options)에서 나온다. 프로브와 접속 인자가 그 목록을 같이 쓴다."""
     text = RESOLVE.read_text(encoding="utf-8")
-    assert text.count("openbao_ssh_proxy_command(") == 1 and "openbao_ssh_common_args" not in text
-    assert text.count("_ssh_proxy_command") >= 3
+    assert text.count("openbao_ssh_options(") == 1
+    assert "openbao_ssh_proxy_command" not in text and "openbao_ssh_common_args" not in text
+    assert "ssh-rsa" not in text  # 옵션 문자열은 module_utils 한 곳에만 있다
+    tasks = {t["name"]: t for t in flat_tasks(load_yaml(RESOLVE)[0]["tasks"])}
+    assert (
+        "_ssh_options"
+        in tasks["Probe SSH connection using primary admin user credentials"]["ansible.builtin.command"]["argv"]
+    )
+    assert (
+        "_ssh_options"
+        in tasks["Derive the ansible_ssh_common_args from those options"]["ansible.builtin.set_fact"][
+            "_ssh_common_args"
+        ]
+    )
 
 
 def test_the_token_is_acquired_once_per_play():

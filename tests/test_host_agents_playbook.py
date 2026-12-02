@@ -122,6 +122,47 @@ def test_the_tcpcheck_roster_reaches_every_target_with_the_same_precedence(tmp_p
     assert out["host-n1"]["tcpcheck_roster"] == ["host-n2"] == out["host-n2"]["tcpcheck_roster"]
 
 
+@pytest.mark.spec("HAG-012")
+def test_the_resolved_checker_reaches_every_target_even_when_the_checker_is_not_a_target(tmp_path, servers):
+    clone_host(servers, "host-n3", host_agents={"enabled": True, "o2_health_checker": True})
+    clone_host(servers, "host-n2", host_agents={"enabled": True, "o2_health_checker": False})
+    # 인벤토리 변수는 host-n2지만 OpenBao가 이긴다. 검사 호스트(host-n3)는 이번 실행 대상이 아니다.
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n2", "host-n3"], checker="host-n2")
+    res, out = run_entry(tmp_path, servers, inv, target="host-n1,host-n2")
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert set(out) == {"host-n1", "host-n2"}
+    assert out["host-n1"]["o2_health_checker"] == "host-n3" == out["host-n2"]["o2_health_checker"]
+
+
+@pytest.mark.spec("HAG-012")
+def test_two_checkers_fail_before_any_host_is_touched(tmp_path, servers):
+    clone_host(servers, "host-n1", host_agents={"enabled": True, "o2_health_checker": True})
+    inv = entry_inventory(tmp_path, ["host-n1", "host-n2"])
+    env = {"host-n2": {"o2_health_checker": True}}
+    res, out = run_entry(tmp_path, servers, inv, target="servers", extra_vars={"host_agents_roster": env})
+    text = res.stdout + res.stderr
+    assert res.returncode != 0 and out == {}
+    assert "host-n1" in text and "host-n2" in text and "o2_health_checker" in text
+    assert not (tmp_path / "ssh.log").exists()
+
+
+@pytest.mark.spec("HAG-012")
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, "host-n1"),
+        ({"host-n1": {"o2_health_checker": False}, "host-x": {"enabled": True, "o2_health_checker": True}}, "host-x"),
+    ],
+)
+def test_local_mode_resolves_the_checker_from_env_then_the_inventory(tmp_path, fake_openbao, env, expected):
+    clone_host(fake_openbao, "host-n1")
+    docs = {"host-n1": _local_docs()}
+    inv = entry_inventory(tmp_path, ["host-n1"], source="local", local_docs=docs, checker="host-n1")
+    res, out = run_entry(tmp_path, fake_openbao, inv, target="servers", extra_vars={"host_agents_roster": env})
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert out["host-n1"]["o2_health_checker"] == expected and fake_openbao.requests == []
+
+
 @pytest.mark.spec("HAG-009")
 def test_no_selected_host_fails_before_any_host_is_touched(tmp_path, servers):
     clone_host(servers, "host-n2", host_agents={"enabled": False})

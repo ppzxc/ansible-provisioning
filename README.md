@@ -67,11 +67,16 @@ uv run ansible-playbook -i <인벤토리> playbooks/host_agents.yml -e target_ho
 host_agents:
   enabled: true     # 필수. true = 수집(otelcol)과 백업(restic)을 모두 설치·설정, false = Host Agents 전체를 건너뜀
   tcpcheck: true    # 선택(기본 true). false면 서버 도달성(tcp_check) 검사 대상에서 뺀다
+  o2_health_checker: true  # 선택(기본 false). true인 호스트가 서버 도달성 검사와 OpenObserve 헬스 타이머를 돌린다. 전체에서 한 대만 true여야 한다
 ```
 
 - 수집과 백업 중 하나만 설치하는 부분 설치는 없다(모두 설치 또는 아예 설치 안 함).
 - 우선순위는 호스트별·필드별로 **env > OpenBao > 인벤토리**다. env는 Extra variable `host_agents_roster`
   (`{host-a: {enabled: false}}`, 한 번의 실행에서만 덮어쓴다)와 `host_agents_tcpcheck_excluded`(목록, `tcpcheck: false`)다.
+- `o2_health_checker`의 env는 `host_agents_roster`의 호스트별 값이고, 인벤토리 층은 `all` 변수 `host_agents_o2_health_checker`(호스트 이름 하나)다.
+  group·host 수준 변수는 해석 플레이(localhost)가 보지 못하므로 `all` 변수로만 준다. Extra variable `host_agents_o2_health_checker`를 직접 주면 그 값이 대상 전체에서 이긴다. 다만 해석은 이 값을 인벤토리 층으로 읽으므로 OpenBao 문서와 다른 호스트를 가리키면 "검사 호스트 2대"로 실패한다. env로 바꿀 때는 `host_agents_roster`의 `o2_health_checker`를 쓴다.
+- **SSH 구식 알고리즘**(호스트 키가 `ssh-rsa`뿐인 오래된 호스트): ssh Endpoint의 `legacy_algorithms: true`가 접속 인자와 SSH 프로브에
+  `-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa`를 붙인다. env > OpenBao > 인벤토리: Extra variable `ssh_legacy_algorithms_override`(`{host-a: true}`) > Endpoint 필드 > 호스트 변수 `ssh_legacy_algorithms`.
 - **전환 기간**: 문서에 `host_agents` 객체가 없는 호스트는 인벤토리 그룹이 정한다(`servers` 중 `host_agents_excluded`가 아닌 것, `tcpcheck_excluded`는 `tcpcheck: false`).
   모든 호스트에 객체를 시딩하면 인벤토리의 그룹을 걷어낸다.
 - 시딩 주의: KV v2는 문서 **전체를 교체**한다. 기존 문서를 읽어 `host_agents`만 더해 쓰고, 쓴 뒤 다른 필드가 그대로인지 비교한다. 쓰기 전 문서를 백업한다.

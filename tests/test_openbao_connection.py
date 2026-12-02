@@ -24,9 +24,6 @@ from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connect
     python_interpreter as openbao_python_interpreter,
 )
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connection import (
-    ssh_common_args as openbao_ssh_common_args,
-)
-from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connection import (
     ssh_proxy_command as openbao_ssh_proxy_command,
 )
 
@@ -254,13 +251,6 @@ def test_every_hop_has_a_connect_timeout_and_a_proxy_command_without_hops_is_a_c
     assert "ConnectTimeout=5" in openbao_ssh_proxy_command(hops, ["/k"], "192.0.2.30", 22)
     with pytest.raises(Exception, match="경유지가 하나 이상"):
         openbao_ssh_proxy_command([], [], "192.0.2.30", 22)
-
-
-@pytest.mark.spec("BAO-013")
-def test_common_args_wrap_the_proxy_command_and_are_empty_without_hops():
-    assert openbao_ssh_common_args([], [], "192.0.2.30", 22) == ""
-    args = openbao_ssh_common_args([_hop("a", "192.0.2.21", 22, "u1")], ["/k/1"], "192.0.2.30", 22)
-    assert args.startswith("-o 'ProxyCommand=") and "192.0.2.21" in args
 
 
 @pytest.mark.spec("BAO-013")
@@ -579,3 +569,74 @@ def test_host_connections_never_read_the_operator_documents(store):
     out = host_connections(counting, "host-a", ["ssh"])
     assert out["admin"]["credential"] == "admin01" and out["admin_names"] == ["admin01", "root"]
     assert not [d for d in reads if d.startswith("inventory/operators/")]
+
+
+# --- SSH 구식 알고리즘(legacy_algorithms) ------------------------------------------------------------------------------
+
+from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_connection import (
+    legacy_algorithms,
+    ssh_options,
+)
+
+LEGACY = ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa"]
+
+
+@pytest.mark.spec("BAO-017")
+def test_legacy_algorithms_take_env_then_endpoint_then_inventory_then_false():
+    assert legacy_algorithms("host-a", None, None, None) is False
+    assert legacy_algorithms("host-a", None, None, True) is True
+    assert legacy_algorithms("host-a", None, False, True) is False  # OpenBao가 인벤토리를 이긴다
+    assert legacy_algorithms("host-a", {"host-a": False}, True, True) is False  # env가 OpenBao를 이긴다
+    assert legacy_algorithms("host-a", {"host-b": False}, True, None) is True  # 다른 호스트의 env는 보지 않는다
+    assert legacy_algorithms("host-a", {}, None, None) is False
+
+
+@pytest.mark.parametrize(
+    ("env", "endpoint", "inventory"),
+    [
+        ({"host-a": "yes"}, None, None),
+        (None, "yes", None),
+        (None, None, "true"),
+        (None, None, 1),
+        (["host-a"], None, None),
+    ],
+)
+@pytest.mark.spec("BAO-017")
+def test_a_non_bool_legacy_algorithms_value_fails_with_the_host_name(env, endpoint, inventory):
+    with pytest.raises(ConnectionError_, match="host-a"):
+        legacy_algorithms("host-a", env, endpoint, inventory)
+
+
+@pytest.mark.spec("BAO-017")
+def test_ssh_options_append_the_legacy_algorithms_after_the_proxy_command_and_are_unchanged_without_them():
+
+    hops = [_hop("a", "192.0.2.21", 22, "u1")]
+    assert ssh_options([], [], "192.0.2.30", 22, False) == []
+    assert ssh_options([], [], "192.0.2.30", 22, True) == LEGACY
+    proxy = ["-o", "ProxyCommand=" + openbao_ssh_proxy_command(hops, ["/k/1"], "192.0.2.30", 22)]
+    assert ssh_options(hops, ["/k/1"], "192.0.2.30", 22, False) == proxy
+    both = ssh_options(hops, ["/k/1"], "192.0.2.30", 22, True)
+    assert both == proxy + LEGACY
+
+
+@pytest.mark.spec("BAO-017")
+def test_host_connections_resolve_legacy_algorithms_from_the_setting_and_the_final_endpoint_only(store):
+    r = reader(store)
+    assert host_connections(r, "host-a", ["ssh"])["legacy_algorithms"] is False  # 필드가 없으면 false
+    assert host_connections(r, "host-a", ["ssh"], legacy=True)["legacy_algorithms"] is True  # 인벤토리(bool)
+    store["inventory/assets/host-a/endpoints"]["ssh"]["legacy_algorithms"] = True
+    assert host_connections(r, "host-a", ["ssh"], legacy=False)["legacy_algorithms"] is True  # OpenBao > 인벤토리
+    assert host_connections(r, "host-a", ["ssh"], legacy_env={"host-a": False})["legacy_algorithms"] is False  # env(맵)
+    assert host_connections(r, "host-a", ["ssh"], legacy_env={"host-b": False})["legacy_algorithms"] is True
+    # 경유지 Endpoint의 값은 최종 호스트에 쓰지 않는다(host-c는 host-a를 경유한다)
+    assert host_connections(r, "host-c", ["ssh"])["legacy_algorithms"] is False
+
+
+@pytest.mark.spec("BAO-017")
+def test_the_endpoint_schema_accepts_a_bool_legacy_algorithms_and_rejects_anything_else():
+    ep = {"protocol": "ssh", "address": "192.0.2.11", "port": 22, "credential": "admin01"}
+    for ok in (True, False):
+        found = ov.validate_document("inventory/assets/host-a/endpoints", {"ssh": {**ep, "legacy_algorithms": ok}})
+        assert not found, [v.format() for v in found]
+    for bad in ("yes", 1, None):
+        assert ov.validate_document("inventory/assets/host-a/endpoints", {"ssh": {**ep, "legacy_algorithms": bad}})

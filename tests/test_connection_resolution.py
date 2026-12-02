@@ -27,7 +27,7 @@ DUMP = """{{ {
 } | to_json }}"""
 
 
-def run_resolve(tmp_path, fake, hosts, probe_rc=0, extra_vars=None, extra_env=None):
+def run_resolve(tmp_path, fake, hosts, probe_rc=0, extra_vars=None, extra_env=None, host_vars=None):
     log = tmp_path / "ssh-calls.log"
     bindir = stub_bin(
         tmp_path,
@@ -37,7 +37,7 @@ def run_resolve(tmp_path, fake, hosts, probe_rc=0, extra_vars=None, extra_env=No
         },
     )
     (tmp_path / "inv.yml").write_text(
-        yaml.safe_dump({"all": {"children": {"servers": {"hosts": {h: {} for h in hosts}}}}})
+        yaml.safe_dump({"all": {"children": {"servers": {"hosts": {h: (host_vars or {}).get(h, {}) for h in hosts}}}}})
     )
     (tmp_path / "play.yml").write_text(
         yaml.safe_dump(
@@ -427,3 +427,62 @@ def test_a_failing_hop_also_removes_the_keys_of_the_hops_staged_before_it(tmp_pa
     )
     assert res.returncode != 0
     assert set(Path("/tmp").glob("*_bao_hoptest_key*")) == before
+
+
+# --- SSH 구식 알고리즘(legacy_algorithms) ------------------------------------------------------------------------------
+
+LEGACY = ["-o", "HostKeyAlgorithms=+ssh-rsa", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa"]
+
+
+def _set_endpoint_legacy(fake, asset, value):
+    endpoints = fake.get("inventory", f"assets/{asset}/endpoints")[0]
+    fake.set(
+        "inventory", f"assets/{asset}/endpoints", {**endpoints, "ssh": {**endpoints["ssh"], "legacy_algorithms": value}}
+    )
+
+
+@pytest.mark.spec("BAO-017")
+def test_legacy_algorithms_reach_the_probe_and_the_common_args_from_openbao_over_inventory_and_with_via(
+    tmp_path, fake_openbao
+):
+    import shlex
+
+    _set_endpoint_legacy(fake_openbao, "host-a", True)
+    res, out, calls = run_resolve(
+        tmp_path,
+        fake_openbao,
+        ["host-a", "host-b", "host-c"],
+        host_vars={
+            "host-a": {"ssh_legacy_algorithms": False},  # OpenBao(true)가 이긴다
+            "host-b": {"ssh_legacy_algorithms": True},  # 인벤토리만
+            "host-c": {"ssh_legacy_algorithms": True},  # 경유(via)와 함께
+        },
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    (probe,) = [c for c in calls if "admin01@192.0.2.11" in c and "-W" not in c]
+    assert "-o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa" in probe
+    assert shlex.split(out["host-a"]["common_args"]) == LEGACY
+    assert shlex.split(out["host-b"]["common_args"]) == LEGACY
+    args = shlex.split(out["host-c"]["common_args"])
+    assert args[0] == "-o" and args[1].startswith("ProxyCommand=ssh -W 192.0.2.13:22 ") and args[2:] == LEGACY
+    assert "HostKeyAlgorithms" not in args[1]  # 경유지에는 붙이지 않는다
+
+
+@pytest.mark.spec("BAO-017")
+def test_the_env_map_beats_openbao_per_host_and_without_any_value_nothing_changes(tmp_path, fake_openbao):
+    _set_endpoint_legacy(fake_openbao, "host-a", True)
+    res, out, calls = run_resolve(
+        tmp_path, fake_openbao, ["host-a", "host-b"], extra_vars={"ssh_legacy_algorithms_override": {"host-a": False}}
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    assert out["host-a"]["common_args"] == "" and out["host-b"]["common_args"] == ""
+    assert not [c for c in calls if "ssh-rsa" in c]
+
+
+@pytest.mark.spec("BAO-017")
+def test_a_non_bool_legacy_algorithms_value_fails_the_host_by_name(tmp_path, fake_openbao):
+    res, out, _ = run_resolve(
+        tmp_path, fake_openbao, ["host-a"], host_vars={"host-a": {"ssh_legacy_algorithms": "yes"}}
+    )
+    assert res.returncode != 0 and out == {}
+    assert "'host-a'의 인벤토리 호스트 변수 ssh_legacy_algorithms" in res.stdout + res.stderr

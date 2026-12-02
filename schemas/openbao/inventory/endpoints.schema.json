@@ -41,6 +41,10 @@
           "description": "경유지 Endpoint 참조 <ns>/<endpoint 이름>. 여러 단 가능, 순환 금지.",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*/[a-z][a-z0-9_]*(?!\\n)$"
         },
+        "legacy_algorithms": {
+          "type": "boolean",
+          "description": "true면 이 호스트 접속(경유지 제외)에 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa를 붙인다(OpenSSH 5.x 같은 ssh-rsa만 있는 호스트). 없으면 인벤토리 호스트 변수 ssh_legacy_algorithms, 그것도 없으면 false. Extra variable ssh_legacy_algorithms_override(호스트 → bool)가 이긴다."
+        },
         "become": {
           "type": "object",
           "description": "승격.",
