@@ -335,8 +335,8 @@ processors:
       - key: os.version
         value: "9.3"
         action: upsert
-  # Business Telemetry 잡음 규칙(ADR-0012, 갈래 B). 트레이스는 Caddy span이 든 트레이스만 남기고 /docs 아래는 버린다.
-  # 정책 판정: drop이 하나라도 있으면 버림, sample이 하나라도 있으면 남김, 둘 다 없으면 버림(= Caddy가 시작하지 않은 트레이스).
+  # Business Telemetry 잡음 규칙(ADR-0012, 갈래 B). 트레이스는 인그레스(apisix) span이 든 트레이스만 남기고 /docs 아래는 버린다.
+  # 정책 판정: drop이 하나라도 있으면 버림, sample이 하나라도 있으면 남김, 둘 다 없으면 버림(= 인그레스가 시작하지 않은 트레이스).
   # drop 정책은 하위 정책이 AND라서 패턴마다 정책 하나를 둔다. 늦게 온 span이 단독으로 다시 판정되지 않도록 non_sampled_cache_size를 둔다.
   tail_sampling:
     decision_wait: 15s
@@ -344,11 +344,11 @@ processors:
     decision_cache:
       non_sampled_cache_size: 20000
     policies:
-      - name: caddy-business
+      - name: apisix-business
         type: string_attribute
         string_attribute:
           key: service.name
-          values: [caddy]
+          values: [apisix]
       - name: drop-docs
         type: drop
         drop:
@@ -360,12 +360,11 @@ processors:
                 span:
                   - "IsMatch(attributes[\"url.path\"], \"^/docs(/|$)\")"
                   - "IsMatch(attributes[\"http.route\"], \"^/docs(/|$)\")"
-  # 메트릭 잡음 규칙: Caddy 출처는 caddy_http_*만, http.server.*는 http.route가 문서·관리 경로인 데이터포인트를 버린다.
+  # 메트릭 잡음 규칙: http.server.*는 http.route가 문서·관리 경로인 데이터포인트를 버린다.
   # 관리 경로(otel_app_management_path)는 비공개 값이라 저장소 기본값이 비어 있고, 비면 그 경로 규칙만 렌더링하지 않는다.
   filter/app_metrics:
     error_mode: ignore
     metric_conditions:
-      - "resource.attributes[\"service.name\"] == \"caddy\" and not IsMatch(metric.name, \"^caddy_http_\")"
       - "IsMatch(metric.name, \"^http[.]server[.]\") and IsMatch(datapoint.attributes[\"http.route\"], \"^(/docs|/admin\\\\-example)(/|$)\")"
   # 메트릭 service.name: hostmetrics와 docker_stats를 구분한다. OTLP로 들어온 앱 메트릭의 service.name은 건드리지 않는다.
   resource/hostmetrics:

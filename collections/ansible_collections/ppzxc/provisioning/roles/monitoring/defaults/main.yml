@@ -99,6 +99,8 @@ otel_otlp_bind: "0.0.0.0"
 otel_otlp_http_port: 4318
 # 트레이스는 OpenObserve 스트림 하나로 모은다(View Trace 기본 선택이 흔들리지 않도록). 트레이스 전용 exporter의 stream-name.
 otel_app_traces_stream: app_traces
+# 인그레스(APISIX) span의 service.name. tail_sampling이 이 service.name이 든 트레이스만 남긴다.
+otel_app_ingress_service_name: apisix
 # 잡음 규칙(Spec #253 / Ticket-7). /docs 아래는 트레이스와 funa http.server.* 메트릭에서 버린다(OTTL 정규식).
 otel_app_docs_regex: "^/docs(/|$)"
 # funa 관리 경로 접두어("/"로 시작). 비공개 값이라 저장소 기본값은 비워 둔다. 비면 http.server.* 관리 경로 규칙은 렌더링하지 않는다.
