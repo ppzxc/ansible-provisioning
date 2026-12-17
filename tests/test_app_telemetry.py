@@ -32,20 +32,22 @@ def test_otlp_spans_and_metrics_reach_their_exporters_and_logs_reach_none(tmp_pa
     harness = h.OtlpHarness(tmp_path, cfg)
     assert set(harness.files) == {"otlphttp/app_traces", "otlphttp/metrics"}
     with harness.running(binary) as col:
-        # (only Caddy-rooted traces pass the noise rules) the SDK claims another host: the collector's Resource Attribute wins, service.name stays the app's
+        # (only APISIX-rooted traces pass the noise rules) the SDK claims another host: the collector's Resource Attribute wins, service.name stays the app's
         spoof = {"host.name": "spoofed", "deployment.environment.name": "spoofed"}
         assert (
             col.send(
                 "traces",
                 h.resource_spans(
-                    "caddy",
+                    "apisix",
                     [h.span(TRACE_A, "1" * 16, "GET /x"), h.span(TRACE_A, "2" * 16, "SELECT", parent="1" * 16)],
                     spoof,
                 ),
             )
             == 200
         )
-        assert col.send("metrics", h.resource_metrics("caddy", [h.gauge("caddy_http_requests_total", 7)], spoof)) == 200
+        assert (
+            col.send("metrics", h.resource_metrics("apisix", [h.gauge("apisix_http_requests_total", 7)], spoof)) == 200
+        )
         col.send("logs", h.resource_logs("funa", [h.log_record("otlp-log")]))  # rejected or dropped, never exported
         col.wait_for("otlphttp/app_traces", "traces", 2)
         col.wait_for("otlphttp/metrics", "metrics", 1)
@@ -53,8 +55,8 @@ def test_otlp_spans_and_metrics_reach_their_exporters_and_logs_reach_none(tmp_pa
     spans = harness.read("otlphttp/app_traces", "traces")
     assert sorted(s["name"] for s in spans) == ["GET /x", "SELECT"]
     metrics = harness.read("otlphttp/metrics", "metrics")
-    assert [m["name"] for m in metrics] == ["caddy_http_requests_total"]
-    for item, service in [(spans[0], "caddy"), (metrics[0], "caddy")]:
+    assert [m["name"] for m in metrics] == ["apisix_http_requests_total"]
+    for item, service in [(spans[0], "apisix"), (metrics[0], "apisix")]:
         assert item["_res"]["service.name"] == service
         assert item["_res"]["host.name"] == host["host.name"] != "spoofed"
         assert item["_res"]["deployment.environment.name"] == host["deployment.environment.name"]

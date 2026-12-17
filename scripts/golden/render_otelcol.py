@@ -6,6 +6,7 @@
 * 골든 생성(기준): infra-automation을 고정 SHA(68f1421cae06)에서 렌더링한다.
       IA_PATH=/path/to/infra-automation uv run python scripts/golden/render_otelcol.py tests/golden/otelcol
 * 대상 렌더링: tests/test_otelcol_golden.py가 `render_role()`로 이 컬렉션 롤을 렌더링해 바이트 비교한다.
+  이 컬렉션 롤에서 먼저 바뀐 규칙(APISIX 인그레스 잡음 규칙)이 든 골든은 `render_role()`로 갱신한다.
 
 골든을 바꿀 때는 커밋 메시지에 이유를 적는다.
 """

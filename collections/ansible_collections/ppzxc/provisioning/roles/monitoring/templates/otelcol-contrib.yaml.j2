@@ -471,25 +471,25 @@ processors:
         action: upsert
 {% endfor %}
 {% if app_telemetry %}
-  # Business Telemetry 잡음 규칙(ADR-0012, 갈래 B). 트레이스는 Caddy span이 든 트레이스만 남기고 /docs 아래는 버린다.
-  # 정책 판정: drop이 하나라도 있으면 버림, sample이 하나라도 있으면 남김, 둘 다 없으면 버림(= Caddy가 시작하지 않은 트레이스).
+  # Business Telemetry 잡음 규칙(ADR-0012, 갈래 B). 트레이스는 인그레스({{ otel_app_ingress_service_name }}) span이 든 트레이스만 남기고 /docs 아래는 버린다.
+  # 정책 판정: drop이 하나라도 있으면 버림, sample이 하나라도 있으면 남김, 둘 다 없으면 버림(= 인그레스가 시작하지 않은 트레이스).
   # drop 정책은 하위 정책이 AND라서 패턴마다 정책 하나를 둔다. 늦게 온 span이 단독으로 다시 판정되지 않도록 non_sampled_cache_size를 둔다.
   tail_sampling:
     decision_wait: {{ otel_trace_decision_wait }}
     num_traces: {{ otel_trace_num_traces }}
 {% if legacy %}
-    # legacy_el6(0.119.0)에는 drop 정책과 non_sampled_cache_size가 없다. and 정책으로 "Caddy span이 있고 문서 경로 span이 없는" 트레이스만 남긴다.
+    # legacy_el6(0.119.0)에는 drop 정책과 non_sampled_cache_size가 없다. and 정책으로 "인그레스({{ otel_app_ingress_service_name }}) span이 있고 문서 경로 span이 없는" 트레이스만 남긴다.
     # invert_match는 트레이스의 모든 span이 패턴에 안 걸릴 때만 참이다.
     policies:
-      - name: caddy-business-not-docs
+      - name: {{ otel_app_ingress_service_name }}-business-not-docs
         type: and
         and:
           and_sub_policy:
-            - name: caddy
+            - name: {{ otel_app_ingress_service_name }}
               type: string_attribute
               string_attribute:
                 key: service.name
-                values: [caddy]
+                values: [{{ otel_app_ingress_service_name }}]
 {% for key in ['url.path', 'http.route'] %}
             - name: no-docs-{{ key | replace('.', '-') }}
               type: string_attribute
@@ -503,11 +503,11 @@ processors:
     decision_cache:
       non_sampled_cache_size: {{ otel_trace_non_sampled_cache_size }}
     policies:
-      - name: caddy-business
+      - name: {{ otel_app_ingress_service_name }}-business
         type: string_attribute
         string_attribute:
           key: service.name
-          values: [caddy]
+          values: [{{ otel_app_ingress_service_name }}]
       - name: drop-docs
         type: drop
         drop:
@@ -520,11 +520,10 @@ processors:
                   - {{ ('IsMatch(attributes["url.path"], "' ~ otel_app_docs_regex ~ '")') | to_json }}
                   - {{ ('IsMatch(attributes["http.route"], "' ~ otel_app_docs_regex ~ '")') | to_json }}
 {% endif %}
-  # 메트릭 잡음 규칙: Caddy 출처는 caddy_http_*만, http.server.*는 http.route가 문서·관리 경로인 데이터포인트를 버린다.
+  # 메트릭 잡음 규칙: http.server.*는 http.route가 문서·관리 경로인 데이터포인트를 버린다.
   # 관리 경로(otel_app_management_path)는 비공개 값이라 저장소 기본값이 비어 있고, 비면 그 경로 규칙만 렌더링하지 않는다.
 {% set route_regex = '^(' ~ (['/docs'] + ([otel_app_management_path | regex_escape | replace('\\', '\\\\')] if otel_app_management_path | default('') | length > 0 else [])) | join('|') ~ ')(/|$)' %}
 {% set noise_conditions = [
-  'resource.attributes["service.name"] == "caddy" and not IsMatch(metric.name, "^caddy_http_")',
   'IsMatch(metric.name, "^http[.]server[.]") and IsMatch(' ~ ('attributes' if legacy else 'datapoint.attributes') ~ '["http.route"], "' ~ route_regex ~ '")'] %}
   filter/app_metrics:
     error_mode: ignore

@@ -11,7 +11,7 @@ then send synthetic OTLP/HTTP JSON and read back what each (former) exporter wou
     harness = OtlpHarness(tmp_path, cfg)                  # cfg: rendered config dict
     with harness.running(binary) as col:
         col.send("traces", resource_spans("funa", [span(...)]))
-        col.send("metrics", resource_metrics("caddy", [gauge("caddy_http_requests_total", 1)]))
+        col.send("metrics", resource_metrics("apisix", [gauge("apisix_http_requests_total", 1)]))
         col.wait_for("otlphttp/app_traces", "traces", 1)  # exporter name as in the rendered config
     spans = harness.read("otlphttp/app_traces", "traces")
 

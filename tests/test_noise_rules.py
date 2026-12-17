@@ -22,12 +22,12 @@ def _root(tid, service, root_attrs):
 
 
 @pytest.mark.parametrize("version", list(h.VERSIONS))
-def test_only_caddy_business_traces_leave_with_every_child_span(tmp_path, version):
+def test_only_apisix_business_traces_leave_with_every_child_span(tmp_path, version):
     binary = h.binary(version)
     harness = _harness(tmp_path, version)
     with harness.running(binary) as col:
-        # business request: Caddy root, funa child and JDBC grandchildren arrive as separate exports
-        col.send("traces", _root("a" * 32, "caddy", {"url.path": "/api/orders"}))
+        # business request: APISIX root, funa child and JDBC grandchildren arrive as separate exports
+        col.send("traces", _root("a" * 32, "apisix", {"url.path": "/api/orders"}))
         col.send(
             "traces",
             h.resource_spans(
@@ -41,7 +41,7 @@ def test_only_caddy_business_traces_leave_with_every_child_span(tmp_path, versio
                 ],
             ),
         )
-        # funa-rooted noise (management health check, scheduler job): no caddy span in the trace
+        # funa-rooted noise (management health check, scheduler job): no apisix span in the trace
         col.send(
             "traces",
             h.resource_spans(
@@ -52,8 +52,8 @@ def test_only_caddy_business_traces_leave_with_every_child_span(tmp_path, versio
                 ],
             ),
         )
-        # documentation request through caddy, with its funa child
-        col.send("traces", _root("c" * 32, "caddy", {"url.path": "/docs/index.html"}))
+        # documentation request through apisix, with its funa child
+        col.send("traces", _root("c" * 32, "apisix", {"url.path": "/docs/index.html"}))
         col.send(
             "traces",
             h.resource_spans(
@@ -78,23 +78,10 @@ def _routed(name, *routes):
 
 
 @pytest.mark.parametrize("version", list(h.VERSIONS))
-def test_caddy_keeps_http_metrics_only_and_funa_drops_management_and_docs_routes(tmp_path, version):
+def test_funa_drops_management_and_docs_routes(tmp_path, version):
     binary = h.binary(version)
     harness = _harness(tmp_path, version)
     with harness.running(binary) as col:
-        col.send(
-            "metrics",
-            h.resource_metrics(
-                "caddy",
-                [
-                    h.gauge("caddy_http_requests_total", 1),
-                    h.gauge("go_goroutines", 1),
-                    h.gauge("process_cpu_seconds_total", 1),
-                    h.gauge("caddy_admin_http_requests_total", 1),
-                    h.gauge("promhttp_metric_handler_requests_total", 1),
-                ],
-            ),
-        )
         col.send(
             "metrics",
             h.resource_metrics(
@@ -112,11 +99,10 @@ def test_caddy_keeps_http_metrics_only_and_funa_drops_management_and_docs_routes
                 ],
             ),
         )
-        col.wait_for("otlphttp/metrics", "metrics", 6, timeout=40)
+        col.wait_for("otlphttp/metrics", "metrics", 5, timeout=40)
         col.settle(3)
     assert _names(harness) == sorted(
         [
-            "caddy_http_requests_total",
             "jvm.memory.used",
             "db.client.connections.usage",
             "http.client.request.duration",
