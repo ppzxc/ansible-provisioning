@@ -45,7 +45,9 @@ def test_otlp_spans_and_metrics_reach_their_exporters_and_logs_reach_none(tmp_pa
             )
             == 200
         )
-        assert col.send("metrics", h.resource_metrics("apisix", [h.gauge("apisix_http_requests_total", 7)], spoof)) == 200
+        assert (
+            col.send("metrics", h.resource_metrics("apisix", [h.gauge("apisix_http_requests_total", 7)], spoof)) == 200
+        )
         col.send("logs", h.resource_logs("funa", [h.log_record("otlp-log")]))  # rejected or dropped, never exported
         col.wait_for("otlphttp/app_traces", "traces", 2)
         col.wait_for("otlphttp/metrics", "metrics", 1)
