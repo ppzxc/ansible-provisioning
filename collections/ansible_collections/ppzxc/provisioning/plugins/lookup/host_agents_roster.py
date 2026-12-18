@@ -26,6 +26,10 @@ options:
     description: true면 OpenBao Asset 문서를 읽는다. false면 env와 인벤토리 그룹만 쓴다.
     type: bool
     default: false
+  list_assets:
+    description: openbao가 true일 때 Asset 이름 목록(list)도 읽는다. list 권한이 없는 계열은 false로 두고 인벤토리·토큰이 가리킨 이름만 읽는다.
+    type: bool
+    default: true
   groups:
     description: 인벤토리 그룹(이름 -> 호스트 목록). 토큰이 그룹 이름이면 풀어 쓴다.
     type: dict
@@ -76,7 +80,8 @@ class LookupModule(LookupBase):  # type: ignore[misc]
         try:
             if kwargs.get("openbao"):
                 reader = Reader(variables or {}, self._templar)
-                names |= set(core.asset_names(reader.list_keys("inventory", core.DOC_PREFIX)))
+                if kwargs.get("list_assets", True):
+                    names |= set(core.asset_names(reader.list_keys("inventory", core.DOC_PREFIX)))
                 docs = core.read_docs(reader, sorted(names))
             roster = core.resolve_roster(
                 sorted(names),

@@ -35,6 +35,7 @@
         _host_agents_roster: >-
           {{ lookup('ppzxc.provisioning.host_agents_roster', *_target_tokens,
                     openbao=true,
+                    list_assets=false,
                     groups=groups,
                     servers=groups['servers'] | default([]),
                     excluded=groups['host_agents_excluded'] | default([]),
