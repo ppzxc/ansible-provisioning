@@ -2,7 +2,7 @@
 
 백업 에이전트(`restic` + `resticprofile`)를 다루는 롤 `ppzxc.provisioning.backup`. 현대 경로(modern: RHEL 8+/Ubuntu)와 CentOS 6/7 raw 경로(legacy_el6, legacy_el7)를 갖는다.
 호스트마다 RustFS(S3) 버킷 루트의 전용 repo에 일일 백업을 하고, 설치 끝에 등록 이벤트(`job=inventory`)를 OpenObserve `backup_logs`로 보낸다.
-태스크 파일: `roles/backup/tasks/{main,legacy,host_key_policy}.yml`. Repo Maintenance는 이 저장소로 옮기지 않는다.
+태스크 파일: `roles/backup/tasks/{main,legacy,host_key_policy,maintenance}.yml`. 중앙 Repo Maintenance(`BAK-070~BAK-090`)는 `playbooks/host_agents_maintenance.yml`이 컨트롤러에서 실행한다.
 
 ## 공용 배포 태스크와 버전 표 (BAK-001)
 
@@ -36,7 +36,7 @@ restic은 단일 파일 `.bz2` 릴리스(`_deliver_format: bz2`), resticprofile�
 | 조건부 표준 | `/opt/services` (존재 시, `BAK-011`) |
 | 제외 | `/home/*/.cache`, `**/node_modules`, `*.tmp`, `*.swp`, `/etc/restic/password`, `--exclude-caches` |
 | 주기 | 1일 1회, 02:00–03:59 사이 `inventory_hostname` 시드 고정 분(`BAK-013`). 직전에 `unlock`(오래된 잠금만)하고 `backup` |
-| 보존 정책 | daily 7, weekly 4, monthly 12 — `forget --prune`은 중앙 Repo Maintenance 몫이라 이 롤은 값을 두지 않는다 |
+| 보존 정책 | daily 7, weekly 4, monthly 12 — 중앙 Repo Maintenance(`BAK-080`)가 호스트별 repo에 적용한다 |
 | 잠금 | `retry-lock: 30m` |
 
 호스트별 입력(Asset 문서 `agents.backup`): `extra_paths`, `exclude_paths`(필수 경로 제외 불가), `pre_hooks`, `sqlite_snapshots`. 시크릿(`restic_password`, RustFS 키)은 OpenBao Secret 문서에서 읽고 `no_log`다.
@@ -109,8 +109,68 @@ RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽�
 | `BAK-218` | `Fail before the backup files are written when sqlite3 is missing on a host that uses backup_sqlite_snapshots (raw, read-only probe)` | `tests/test_backup_raw.py` |
 | `BAK-219` | `Deploy the SQLite snapshot script (raw, POSIX sh, run-before hook)` | `tests/test_backup_raw.py` |
 | `BAK-220` | `Assert the host key policy allows deletes under locks/ only` | `tests/test_backup_host_key_policy.py` |
+| `BAK-070` | `Load the shared Host Agents version table and constants from agent_binary` | `tests/test_backup_maintenance.py` |
+| `BAK-071` | `Read the maintenance documents from OpenBao (backup_openbao_required)` | `tests/test_backup_maintenance.py` |
+| `BAK-072` | `Resolve and assert the maintenance inputs (repo password, maintenance key, controller token)` | `tests/test_backup_maintenance.py` |
+| `BAK-073` | `Detect the controller architecture for the pinned restic` | `tests/test_backup_maintenance.py` |
+| `BAK-074` | `Resolve the controller restic paths from the pinned version table` | `tests/test_backup_maintenance.py` |
+| `BAK-075` | `Download the pinned restic release on the controller and verify SHA256` | `tests/test_backup_maintenance.py` |
+| `BAK-076` | `Decompress restic into the shared controller cache` | `tests/test_backup_maintenance.py` |
+| `BAK-077` | `Derive repository and the monthly read-subset decision` | `tests/test_backup_maintenance.py` |
+| `BAK-078` | `Run restic check` | `tests/test_backup_maintenance.py` |
+| `BAK-079` | `Run restic check --read-data-subset (first Sunday of the month)` | `tests/test_backup_maintenance.py` |
+| `BAK-080` | `Run restic forget --prune only when every check succeeded` | `tests/test_backup_maintenance.py` |
+| `BAK-081` | `Build the job=maintenance events (host x command)` | `tests/test_backup_maintenance.py` |
+| `BAK-082` | `Post the job=maintenance events to backup_logs` | `tests/test_backup_maintenance.py` |
+| `BAK-083` | `Fail the host when any maintenance command failed` | `tests/test_backup_maintenance.py` |
+| `BAK-084` | `Ensure the controller restic cache directory exists` | `tests/test_backup_maintenance.py` |
+| `BAK-085` | `Derive the restic environment from the repository` | `tests/test_backup_maintenance.py` |
+| `BAK-086` | `Assert the controller architecture is supported` | `tests/test_backup_maintenance.py` |
+| `BAK-087` | `Log in to OpenBao once through the shared read point (token for the whole play)` | `tests/test_backup_maintenance.py` |
+| `BAK-088` | `Validate the maintenance mode and read-subset option before any command` | `tests/test_backup_maintenance.py` |
+| `BAK-089` | `Preview retention with restic forget --dry-run only when every check succeeded` | `tests/test_backup_maintenance.py` |
+| `BAK-090` | `Report the retention preview counts (keep/remove)` | `tests/test_backup_maintenance.py` |
 
 > 예약 번호: `BAK-214`(IA에서 비어 있던 번호)·`BAK-221`·`BAK-222`는 의도적으로 건너뛴 번호이며 태스크가 없다(재사용하지 않는다).
+
+## 백업 저장소 점검·정리 (Repo Maintenance, BAK-070~BAK-090)
+
+컨트롤러에서만 돌고 대상 호스트에는 접속하지 않는다(`connection: local`). 대상은 `target_hosts` ∩ 호스트별 `host_agents.enabled`
+(env > OpenBao Asset 문서 > 인벤토리, `HAG-005~006`)다. `target_hosts`를 비우면 `all`(enabled=true 호스트 전체)이다.
+호스트별 순서는 `restic check` → (매월 첫째 일요일 `Asia/Seoul` 달력 또는 `always`) `restic check --read-data-subset=10%` →
+모든 점검이 성공한 호스트만 `backup_maintenance_mode`에 따라 정리·미리 보기를 한다. `forget`/`prune`은 강제 `unlock` 없이
+`--retry-lock=30m`으로 다른 작업의 잠금을 기다린다.
+
+| 실행 방식 (`backup_maintenance_mode`) | 동작 | 저장소 변경 |
+|---|---|---|
+| `full` (기본) | 점검 성공 후 `restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 12 --prune` | 있음 |
+| `check` | 점검만. `check` 이벤트만 전송 | 없음 |
+| `preview` | 점검 성공 후 `restic forget ... --dry-run --json`으로 지울·남길 스냅샷 개수만 출력. `forget` 이벤트 없음 | 없음 |
+
+`backup_maintenance_read_subset`은 `auto`(기본, 첫째 일요일) · `always` · `never`다. 잘못된 실행 방식·읽기 검사 값은
+아무 저장소 명령 전에 실패한다(`BAK-088`). 예약은 **매일 05:00 KST**(UTC 기본값이면 `0 20 * * *`)이고 호스트 백업 창
+02:00~03:59 KST와 겹치지 않는다.
+
+**OpenBao 입력**(`roles/backup/vars/main.yml`의 `backup_openbao_required`): `inventory/assets/<host>`(description·`agents.backup.bucket` 선택),
+`secrets/assets/<host>/agents`(`restic_password`), `secrets/services/rustfs/maintenance`(`access_key`·`secret_key`),
+`secrets/services/openobserve/ingest`(`username`·`password`), `inventory/services/rustfs`(`url`·`region`·`ca_file` 선택),
+`inventory/services/openobserve`(`url`·`org`). 필수 키가 빠진 호스트는 명령 전에 그 호스트만 실패하고 메시지에는 키 이름만 있다.
+
+### `job=maintenance` 이벤트 고정 표
+
+이 표가 이벤트 생성·알림 계약의 출처다. 호스트×실행 명령 하나당 이벤트 하나를 `backup_logs`로 한 번에 전송한다.
+
+| 필드 | 값의 뜻 | 건너뛴 명령·미리 보기 규칙 |
+|---|---|---|
+| `job` | 항상 `maintenance` | 실행된 명령에만 이벤트를 만든다 |
+| `host` | `inventory_hostname` | 건너뛴 명령(첫째 일요일이 아닌 날의 읽기 검사, 점검 실패 뒤의 정리/미리 보기)에는 이벤트가 없다 |
+| `command` | `check` 또는 `forget` | `preview`는 `command=forget` 이벤트를 보내지 않는다(출력·요약에만 남긴다) |
+| `success` | 명령 종료 코드가 0이면 `true` | 전송 실패도 호스트 실패다 |
+| `duration` | 명령 실행 시간(초, 정수) | 건너뛴 명령은 시간을 만들지 않는다 |
+| `error` | 실패 시 오류 요약(제어문자·개행 정리, 500자 이하). 성공 시 빈 문자열 | 비밀 값은 넣지 않는다 |
+
+전송은 `BAK-082`가 호스트당 한 번 하고, 판정(`BAK-083`)은 전송 뒤에 한다. 한 호스트라도 점검·정리·미리 보기·전송이
+실패하면 Semaphore 실행은 실패로 끝나지만 다른 호스트는 끝까지 처리된다.
 
 ## CentOS 6/7 raw 경로
 
@@ -124,7 +184,7 @@ AnsiballZ 모듈을 쓸 수 없어 모든 원격 작업이 raw다. 같은 템플
 | 이벤트 | 발생원 | 필드 |
 |---|---|---|
 | `job=backup` | 호스트 훅 | `job`, `host`, `command`(`backup`), `success`(bool), `exit_code`, `duration`(초), `error`(실패 시 마지막 오류 요약, 500자 이하), `ts`(UTC ISO8601) |
-| `job=maintenance` | 중앙 Repo Maintenance(이 저장소 범위 밖) | `job`, `host`, `command`, `success`, `duration`, `error` |
+| `job=maintenance` | 중앙 Repo Maintenance(`playbooks/host_agents_maintenance.yml`, `BAK-081`) | `job`, `host`, `command`, `success`, `duration`, `error` |
 | `job=inventory` | 설치 끝에 컨트롤러(`BAK-061`, Config 제외) | `job`, `host`, `deployed_at`(UTC ISO8601) |
 
 | 알림 | 조건 |

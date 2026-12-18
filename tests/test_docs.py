@@ -13,6 +13,7 @@ GLOSSARY = (ROOT_DIR / "GLOSSARY.md").read_text(encoding="utf-8")
 TEMPLATES = [
     "[에이전트] 수집·백업 에이전트 설치와 설정 (전체)",
     "[에이전트] 수집·백업 에이전트 설정만 재적용",
+    "[백업] 백업 저장소 점검·정리 (매일)",
 ]
 TERMS = [
     "Host Agents",
@@ -22,6 +23,7 @@ TERMS = [
     "Service",
     "Endpoint",
     "Service Address Pin",
+    "백업 저장소 점검·정리(Repo Maintenance)",
 ]
 
 

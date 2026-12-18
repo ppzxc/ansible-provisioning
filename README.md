@@ -17,7 +17,7 @@ uv run ansible-lint
 
 ```
 site.yml                      진입점(playbooks/*.yml을 import)
-playbooks/<용도>.yml          용도별 playbook (현재 host_agents.yml). 공용 플레이는 playbooks/common/
+playbooks/<용도>.yml          용도별 playbook (host_agents.yml·host_agents_maintenance.yml). 공용 플레이는 playbooks/common/
 inventory/hosts.yml           예시 인벤토리(가명). 전환 기간 폴백 그룹 = servers, host_agents_excluded, tcpcheck_excluded
 inventory/group_vars|host_vars 변수 (이름공간 provisioning_<롤>_*, Host Agents 예외는 ADR-0001)
 collections/requirements.yml  외부 컬렉션
@@ -112,6 +112,51 @@ OpenBao를 읽는 템플릿에는 AppRole 하나를 담은 Environment를 연결
 | `VAULT_SECRET_ID` | Secret | 그 AppRole의 secret_id |
 
 사설 CA는 `VAULT_CACERT`(러너의 CA 파일 경로)로 준다. AppRole과 정책의 정의는 OpenBao를 관리하는 쪽의 몫이고 이 저장소에 없다.
+
+## 백업 저장소 점검·정리 (Repo Maintenance)
+
+```sh
+# 전체 enabled 호스트 점검 후 정리(기본 full)
+uv run ansible-playbook -i <인벤토리> playbooks/host_agents_maintenance.yml
+
+# 한 호스트만 점검(저장소 변경 없음)
+uv run ansible-playbook -i <인벤토리> playbooks/host_agents_maintenance.yml \
+  -e target_hosts=host-a -e backup_maintenance_mode=check
+
+# 정리 미리 보기: 지울/남길 스냅샷 개수만 출력하고 저장소는 바꾸지 않는다
+uv run ansible-playbook -i <인벤토리> playbooks/host_agents_maintenance.yml \
+  -e target_hosts=host-a -e backup_maintenance_mode=preview
+```
+
+- 컨트롤러에서만 실행하고 호스트에는 접속하지 않는다(`connection: local`). 대상은 `target_hosts` ∩ 호스트별
+  `host_agents.enabled`(env > OpenBao Asset 문서 > 인벤토리)이고, `target_hosts`를 비우면 `all`(enabled 전체)이다.
+  쉼표·콜론·공백으로 구분한 호스트 이름, 인벤토리 그룹 이름, `all`을 받는다.
+- 실행 방식은 `backup_maintenance_mode`: `full`(기본, check → 정리), `check`(점검만), `preview`(정리 미리 보기).
+  읽기 검사는 `backup_maintenance_read_subset=auto|always|never`(기본 `auto`: 매월 첫째 일요일 `Asia/Seoul` 달력)다.
+- 시크릿(호스트별 `restic_password`, RustFS 유지보수 키, OpenObserve 수집 자격)은 OpenBao
+  `backup_openbao_required` 문서에서 읽고, `no_log`와 restic 환경 변수로만 다룬다. 필수 키가 빠진 호스트는 명령 전에 그
+  호스트만 실패하며 오류에는 키 이름만 나온다.
+- 컨트롤러 restic은 호스트용과 같은 `agent_binary` 버전 표(`host_agents_versions`·`host_agents_checksums`)에서 꺼내
+  sha256을 검증해 캐시한다. 점검이 모두 성공한 호스트만 보존 정책(daily 7, weekly 4, monthly 12)으로 정리하고,
+  강제 `unlock`은 하지 않는다(`--retry-lock=30m`).
+- 실패 대응: `check` 실패는 `backup_logs`의 `job=maintenance`, `command=check`, `success=false`(무결성 검사 실패 알림)로
+  남고 그 호스트의 정리는 건너뛴다. 이벤트 전송 실패도 실행 실패다. 한 호스트라도 실패하면 Semaphore 실행은 실패지만
+  다른 호스트는 끝까지 처리된다. `8일` 이상 `command=check` 이벤트가 없으면 유지보수 누락 알림이 울린다.
+
+### Semaphore 템플릿 등록 (Repo Maintenance)
+
+| 템플릿 이름 | Playbook | Repository | Inventory | Schedule |
+|---|---|---|---|---|
+| `[백업] 백업 저장소 점검·정리 (매일)` | `playbooks/host_agents_maintenance.yml` | 이 저장소(`ansible-provisioning`) | Static (`all: hosts: {}` 또는 호스트 그룹 인벤토리) | 매일 05:00 KST — Semaphore 시간대가 UTC면 `0 20 * * *` |
+
+- Environment: `VAULT_ADDR`(Environment variable), `VAULT_ROLE_ID`·`VAULT_SECRET_ID`(Secret). 전용 `backup_maintenance`
+  계열 AppRole과 같은 정책 묶음(inventory-base, asset-agents, rustfs-maintenance, openobserve-ingest)을 쓴다.
+  평문 토큰은 넣지 않는다.
+- Survey variable(수동 실행 선택): `target_hosts`(비우면 전체 `all`), `backup_maintenance_read_subset`
+  (`auto`/`always`/`never`), `backup_maintenance_mode`(`full`/`check`/`preview`). 예약 실행은 기본값(`all`, `auto`, `full`)을 쓴다.
+- 전환 순서: ① 새 템플릿을 `backup_maintenance_mode=check`로 기존 예약과 같은 날 돌려 호스트별 `check` 결과를 대조한다.
+  ② `preview`로 지울 스냅샷 개수를 다음 날 기존 실행의 실제 정리 개수와 맞춘다. ③ 기존 템플릿 예약을 끄고 새 템플릿
+  예약(05:00 KST)을 켜 같은 날 두 번 정리되지 않게 한다. ④ 다음 날 유지보수 누락 알림이 울리지 않는지 확인한다.
 
 ## `--check --diff` 대조와 카나리 순서
 
