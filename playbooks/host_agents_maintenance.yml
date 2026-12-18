@@ -19,7 +19,7 @@
   tags: [always]
   vars:
     _target_tokens: >-
-      {{ ((target_hosts | default('', true) | string) | regex_replace('[\\s,:]+', ',') | split(',') | reject('equalto', '') | list)
+      {{ ((target_hosts | default('', true) | string) | regex_replace('[[:space:],:]+', ',') | split(',') | reject('equalto', '') | list)
          or ['all'] }}
   tasks:
     # 공용 읽기 지점으로 플레이당 한 번 로그인해 모든 대상(대상 해석 포함)이 같은 토큰을 쓴다.
