@@ -52,6 +52,10 @@ _Avoid_: 에이전트(이 공유 시스템을 가리킬 때)
 자산에 닿는 한 가지 방법: 주소, 포트, 프로토콜, 기본 Credential. 다른 자산의 Endpoint를 경유(`via`)할 수 있고 자산은 여러 개를 가질 수 있다. 접속은 OpenBao Endpoint에서 읽는다
 _Avoid_: 접속 정보, 타깃
 
+**백업 저장소 점검·정리(Repo Maintenance)**:
+호스트에 접속하지 않고 컨트롤러에서 호스트별 restic 저장소를 점검(`check`, 첫째 일요일 KST에는 10% 읽기 검사)하고, 점검이 성공한 호스트만 보존 정책(daily 7, weekly 4, monthly 12)으로 정리(`forget --prune`)하는 작업. 진입점은 `playbooks/host_agents_maintenance.yml`, 명세 ID는 `BAK-070~BAK-090`이고 `backup_maintenance_mode`로 `full`·`check`·`preview`를 고른다
+_Avoid_: 백업 정리 잡, 백업 점검 태스크
+
 **Spec ID**:
 `[ABC-NNN]` 형식. 태스크 이름 ↔ `docs/spec/*.md` 표 ↔ 검증을 잇는 키
 

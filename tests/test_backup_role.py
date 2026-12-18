@@ -22,7 +22,8 @@ ROLE_MAIN = ROLE / "tasks" / "main.yml"
 def test_the_version_table_comes_from_agent_binary_and_the_assert_task_checks_the_pins(tmp_path):
     meta = yaml.safe_load((ROLE / "meta" / "main.yml").read_text(encoding="utf-8"))
     assert {"role": "ppzxc.provisioning.agent_binary"} in meta["dependencies"]
-    assert not (ROLE / "vars" / "main.yml").exists()
+    role_vars = yaml.safe_load((ROLE / "vars" / "main.yml").read_text(encoding="utf-8"))
+    assert not {"host_agents_versions", "host_agents_checksums"} & set(role_vars)
     task = _task("[BAK-001]")
     assert "always" in task["tags"]
     assert _run(tmp_path, [task], _vars()).returncode == 0
