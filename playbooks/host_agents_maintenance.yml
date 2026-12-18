@@ -18,14 +18,12 @@
   gather_facts: false
   tags: [always]
   vars:
-    _openbao_mode: >-
-      {{ host_agents_openbao is defined
-         or (groups['all'] | map('extract', hostvars, 'host_agents_openbao') | select('defined') | list | length > 0) }}
     _target_tokens: >-
       {{ ((target_hosts | default('', true) | string) | regex_replace('[\\s,:]+', ',') | split(',') | reject('equalto', '') | list)
          or ['all'] }}
   tasks:
     # 공용 읽기 지점으로 플레이당 한 번 로그인해 모든 대상(대상 해석 포함)이 같은 토큰을 쓴다.
+    # Repo Maintenance는 OpenBao 입력이 필수이므로 대상 해석도 항상 OpenBao Asset 문서의 host_agents를 본다.
     - name: Obtain the shared OpenBao token once for all maintenance targets
       ansible.builtin.set_fact:
         _vault_token: "{{ lookup('ppzxc.provisioning.openbao_doc', '@token') }}"
@@ -36,7 +34,7 @@
       ansible.builtin.set_fact:
         _host_agents_roster: >-
           {{ lookup('ppzxc.provisioning.host_agents_roster', *_target_tokens,
-                    openbao=_openbao_mode,
+                    openbao=true,
                     groups=groups,
                     servers=groups['servers'] | default([]),
                     excluded=groups['host_agents_excluded'] | default([]),
@@ -65,10 +63,7 @@
       ansible.builtin.add_host:
         name: "{{ item }}"
         groups: [repo_maintenance_targets]
-        host_agents_openbao: >-
-          {{ ((hostvars[item].host_agents_openbao
-               if (item in hostvars and hostvars[item].host_agents_openbao is defined) else {})
-              if _openbao_mode | bool else omit) }}
+        host_agents_openbao: "{{ hostvars[item].host_agents_openbao if (item in hostvars and hostvars[item].host_agents_openbao is defined) else {} }}"
       loop: "{{ _host_agents_roster.targets }}"
       changed_when: false
       check_mode: false
