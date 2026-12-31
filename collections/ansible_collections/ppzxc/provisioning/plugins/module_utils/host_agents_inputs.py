@@ -24,6 +24,7 @@ GLOB_UNSUPPORTED = re.compile(r"[\[\]{}\\^\"']")
 _SERVICE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 # SQLite 스냅샷 대상: sqlite3 `.backup '<경로>'`와 셸 명령줄에 그대로 실려도 안전한 글자만 허용한다.
 _SQLITE_PATH = re.compile(r"^/[A-Za-z0-9._/@+:%-]+$")
+_CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _SECTIONS = (("backup_", "backup"), ("otel_", "otel"))
 
@@ -123,6 +124,16 @@ def _sqlite_snapshot_paths(value: Any, errors: list[str], kv_path: str) -> list[
     return out
 
 
+def _etcd_containers(value: Any, errors: list[str], kv_path: str) -> list[str]:
+    out = _string_list(value, _label("backup_etcd_snapshots"), errors)
+    errors.extend(
+        f"agents.backup.etcd_snapshots: 컨테이너 이름(영문·숫자·_.-)이어야 합니다: {name} (OpenBao {kv_path})"
+        for name in out
+        if not _CONTAINER_NAME.fullmatch(name)
+    )
+    return _dedupe(out)
+
+
 def _flatten(agents: Any, secrets: Any) -> dict[str, Any]:
     """Asset 문서의 ``agents`` 절과 에이전트 비밀을 검증기가 읽는 평면 dict로 합친다(저장 형태 → 내부 키)."""
     flat: dict[str, Any] = {}
@@ -130,9 +141,11 @@ def _flatten(agents: Any, secrets: Any) -> dict[str, Any]:
         body = agents.get(section) if isinstance(agents, dict) else None
         for key, value in body.items() if isinstance(body, dict) else ():
             flat[prefix + key] = value
-    snaps = flat.get("backup_sqlite_snapshots")
-    if isinstance(snaps, list):  # 스키마상 항목은 {path: ...} 오브젝트다
-        flat["backup_sqlite_snapshots"] = [i.get("path", "") if isinstance(i, dict) else i for i in snaps]
+    # 스키마상 항목은 {path: ...}, {container: ...} 오브젝트다
+    for key, field in (("backup_sqlite_snapshots", "path"), ("backup_etcd_snapshots", "container")):
+        snaps = flat.get(key)
+        if isinstance(snaps, list):
+            flat[key] = [i.get(field, "") if isinstance(i, dict) else i for i in snaps]
     sec = secrets if isinstance(secrets, dict) else {}
     for key in REQUIRED_KEYS:
         if key in sec:
@@ -230,6 +243,7 @@ def resolve_inputs(  # noqa: PLR0912, PLR0917 - Jinja 필터 인자는 위치 �
     exclude_paths = _string_list(kv.get("backup_exclude_paths"), _label("backup_exclude_paths"), errors)
     pre_hooks = _string_list(kv.get("backup_pre_hooks"), _label("backup_pre_hooks"), errors)
     sqlite_snapshots = _sqlite_snapshot_paths(kv.get("backup_sqlite_snapshots"), errors, kv_path)
+    etcd_snapshots = _etcd_containers(kv.get("backup_etcd_snapshots"), errors, kv_path)
     backup_bucket = kv.get("backup_bucket")
     if _is_blank(backup_bucket):
         backup_bucket = ""
@@ -282,5 +296,6 @@ def resolve_inputs(  # noqa: PLR0912, PLR0917 - Jinja 필터 인자는 위치 �
         "backup_exclude_paths": _dedupe(exclude_paths),
         "backup_pre_hooks": pre_hooks,
         "backup_sqlite_snapshots": _dedupe(sqlite_snapshots),
+        "backup_etcd_snapshots": etcd_snapshots,
         "backup_bucket": backup_bucket,
     }

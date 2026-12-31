@@ -66,6 +66,12 @@
       check_mode: false
       when: host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
 
+    - name: "[BAK-223] Fail when backup_etcd_snapshots is set on a raw path host (not supported)"
+      ansible.builtin.assert:
+        that: host_agents_inputs.backup_etcd_snapshots | default([]) | length == 0
+        fail_msg: "{{ inventory_hostname }}: agents.backup.etcd_snapshots는 CentOS 6/7에서 지원하지 않습니다."
+        quiet: true
+
     - name: "[BAK-203] Ensure restic and result directories exist (raw)"
       ansible.builtin.raw: "{{ item.path | ppzxc.provisioning.raw_dir_cmd(host_agents_owner, host_agents_group, item.mode) }}"
       loop:

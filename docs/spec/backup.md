@@ -39,7 +39,7 @@ restic은 단일 파일 `.bz2` 릴리스(`_deliver_format: bz2`), resticprofile�
 | 보존 정책 | daily 7, weekly 4, monthly 12 — 중앙 Repo Maintenance(`BAK-080`)가 호스트별 repo에 적용한다 |
 | 잠금 | `retry-lock: 30m` |
 
-호스트별 입력(Asset 문서 `agents.backup`): `extra_paths`, `exclude_paths`(필수 경로 제외 불가), `pre_hooks`, `sqlite_snapshots`. 시크릿(`restic_password`, RustFS 키)은 OpenBao Secret 문서에서 읽고 `no_log`다.
+호스트별 입력(Asset 문서 `agents.backup`): `extra_paths`, `exclude_paths`(필수 경로 제외 불가), `pre_hooks`, `sqlite_snapshots`, `etcd_snapshots`. 시크릿(`restic_password`, RustFS 키)은 OpenBao Secret 문서에서 읽고 `no_log`다.
 
 `extra_paths`에는 `/data/*/config` 같은 glob을 쓸 수 있다. 프로파일에 그대로 들어가고 resticprofile이 백업할 때마다 펼치므로, 배포 뒤에 만든 디렉터리도 재배포 없이 다음 백업에 들어간다.
 맞는 디렉터리가 없어도 필수 경로가 있어 백업은 성공한다. 경로는 심볼릭 링크를 거치지 않는 실제 경로로 적는다.
@@ -49,6 +49,13 @@ restic은 단일 파일 `.bz2` 릴리스(`_deliver_format: bz2`), resticprofile�
 입력 `backup_sqlite_snapshots`(SQLite 파일 절대 경로 목록)가 있는 호스트만 해당한다. 백업 직전(`run-before`, 시작 이벤트 다음·`pre_hooks` 앞)에 스크립트가 각 파일을 sqlite3 online backup으로
 `/var/backups/host-agents-sqlite/`에 스냅샷으로 만들고 그 디렉터리를 백업한다. 스냅샷이 실패하면 백업 결과도 `success=false`로 남는다. `sqlite3`가 없으면 백업 파일을 쓰기 전에 멈춘다(`BAK-028`).
 RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽기 전용이 되므로 디렉터리를 미리 만든다(`BAK-032`). 입력이 없는 호스트는 프로파일·유닛·파일이 바뀌지 않는다.
+
+### etcd 스냅샷
+
+입력 `backup_etcd_snapshots`(Asset 문서 `agents.backup.etcd_snapshots: [{container: <이름>}]`)가 있는 호스트만 해당한다. SQLite 스냅샷 다음에 스크립트가 각 컨테이너와 같은 이미지로 임시 컨테이너를 띄워
+`etcdctl snapshot save`로 만들고 `etcdutl snapshot status`로 검증해 `/var/backups/host-agents-etcd/<컨테이너>.etcd-snapshot`에 둔다. 실패하면 백업 결과도 `success=false`로 남는다.
+호스트에 etcd 도구를 설치하지 않으며 이미지에 `etcdctl`과 `etcdutl`(3.5 이상)이 있어야 한다. 인증·TLS를 켠 etcd와 CentOS 6/7(`BAK-223`)은 지원하지 않는다.
+복원은 같은 이미지의 `etcdutl snapshot restore <파일> --data-dir <새 디렉터리>`로 한다.
 
 ### 호스트 키 정책 (`BAK-220`)
 
@@ -81,6 +88,9 @@ RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽�
 | `BAK-030` | `Switch restic install symlink to the delivered version` | `tests/test_backup_role.py` |
 | `BAK-031` | `Switch resticprofile install symlink to the delivered version` | `tests/test_backup_role.py` |
 | `BAK-032` | `Ensure the SQLite snapshot directory exists (0700; also creates /var/backups on hosts that lack it)` | `tests/test_backup_sqlite_snapshot.py` |
+| `BAK-033` | `Fail before the backup files are written when an etcd container in backup_etcd_snapshots is not running (read-only probe)` | `tests/test_backup_etcd_snapshot.py` |
+| `BAK-034` | `Deploy the etcd snapshot script (POSIX sh, run-before hook)` | `tests/test_backup_etcd_snapshot.py` |
+| `BAK-035` | `Ensure the etcd snapshot directory exists (0700; also creates /var/backups on hosts that lack it)` | `tests/test_backup_etcd_snapshot.py` |
 | `BAK-040` | `Deploy backup systemd service` | `tests/test_backup.py`, `tests/test_backup_role.py` |
 | `BAK-041` | `Deploy backup systemd timer (Persistent=true)` | `tests/test_backup.py`, `tests/test_backup_role.py` |
 | `BAK-042` | `Apply pending systemd reload before enabling the timer` | `tests/test_backup_role.py` |
@@ -111,6 +121,7 @@ RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽�
 | `BAK-217` | `Initialize the restic repository when it does not exist (raw)` | `tests/test_backup_raw.py` |
 | `BAK-218` | `Fail before the backup files are written when sqlite3 is missing on a host that uses backup_sqlite_snapshots (raw, read-only probe)` | `tests/test_backup_raw.py` |
 | `BAK-219` | `Deploy the SQLite snapshot script (raw, POSIX sh, run-before hook)` | `tests/test_backup_raw.py` |
+| `BAK-223` | `Fail when backup_etcd_snapshots is set on a raw path host (not supported)` | `tests/test_backup_etcd_snapshot.py` |
 | `BAK-220` | `Assert the host key policy allows deletes under locks/ only` | `tests/test_backup_host_key_policy.py` |
 | `BAK-070` | `Load the shared Host Agents version table and constants from agent_binary` | `tests/test_backup_maintenance.py` |
 | `BAK-071` | `Read the maintenance documents from OpenBao (backup_openbao_required)` | `tests/test_backup_maintenance.py` |
