@@ -70,6 +70,10 @@ backup_sqlite_snapshot_dir: /var/backups/host-agents-sqlite
 backup_etcd_snapshot_script_path: /usr/local/sbin/host-agents-etcd-snapshot
 backup_etcd_snapshot_dir: /var/backups/host-agents-etcd
 
+# 백업 전 OpenBao raft 스냅샷(#45). Asset 문서 agents.backup.openbao_snapshot.url이 있을 때만 쓰인다. 로그인 값은 secrets/assets/<host>/agents에서 읽는다.
+backup_openbao_snapshot_script_path: /usr/local/sbin/host-agents-openbao-snapshot
+backup_openbao_snapshot_dir: /var/backups/host-agents-openbao
+
 # 존재할 때만 포함하는 조건부 표준 경로
 backup_conditional_paths:
   - /opt/services

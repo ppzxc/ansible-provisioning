@@ -187,6 +187,21 @@
               },
               "description": "etcd 스냅샷 대상. 백업 직전에 컨테이너의 이미지에 든 etcdctl로 스냅샷을 만든다(인증·TLS 없는 etcd만)."
             },
+            "openbao_snapshot": {
+              "type": "object",
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]+)?(?!\\n)$",
+                  "description": "OpenBao 주소(경로 없음)"
+                }
+              },
+              "required": [
+                "url"
+              ],
+              "additionalProperties": false,
+              "description": "OpenBao raft 스냅샷 대상. 로그인 값은 secrets/assets/<ns>/agents의 openbao_snapshot_role_id, openbao_snapshot_secret_id다."
+            },
             "pre_hooks": {
               "type": "array",
               "items": {

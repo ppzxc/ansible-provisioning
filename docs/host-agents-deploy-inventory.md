@@ -83,7 +83,7 @@ modern 경로의 `otelcol` 계정은 `CAP_DAC_READ_SEARCH`만 갖고 `NoNewPrivi
 | 구분 | 키 | 필수 |
 |---|---|---|
 | 호스트별 비밀 | 수집 토큰, RustFS 키 한 쌍, restic 비밀번호 | 예 |
-| 호스트별 설정 | 추가·제외 로그 경로, 도커 메트릭, 앱 텔레메트리, 컨테이너 로그, 추가·제외 백업 경로, 사전 훅, SQLite·etcd 스냅샷 | 아니오 |
+| 호스트별 설정 | 추가·제외 로그 경로, 도커 메트릭, 앱 텔레메트리, 컨테이너 로그, 추가·제외 백업 경로, 사전 훅, SQLite·etcd·OpenBao 스냅샷 | 아니오 |
 | Service | OpenObserve URL·org, RustFS URL·region | URL 필수 |
 
 필수 키가 없거나 제외할 수 없는 경로를 제외하려 하면 호스트를 바꾸기 전에 실패한다(fail-closed). 키 이름과 검증은 `docs/spec/openbao.md`·`docs/spec/monitoring.md`가 원본이다.

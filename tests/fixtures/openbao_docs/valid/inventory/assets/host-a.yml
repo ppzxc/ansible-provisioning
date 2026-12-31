@@ -24,5 +24,7 @@ agents:
       - path: /srv/fake/app.db
     etcd_snapshots:
       - container: etcd-1
+    openbao_snapshot:
+      url: https://openbao.example.com
   otel:
     tcpcheck_enabled: true
