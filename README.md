@@ -147,10 +147,10 @@ uv run ansible-playbook -i <인벤토리> playbooks/host_agents_maintenance.yml 
 
 | 템플릿 이름 | Playbook | Repository | Inventory | Schedule |
 |---|---|---|---|---|
-| `[백업] 백업 저장소 점검·정리 (매일)` | `playbooks/host_agents_maintenance.yml` | 이 저장소(`ansible-provisioning`) | Static (`all: hosts: {}` 또는 호스트 그룹 인벤토리) | 매일 05:00 KST — Semaphore 시간대가 UTC면 `0 20 * * *` |
+| `[백업] 백업 저장소 점검·정리 (매일)` | `playbooks/host_agents_maintenance.yml` | 이 저장소(`ansible-provisioning`) | Static, 호스트 없음(`all: hosts: {}`) | 매일 05:00 KST — Semaphore 시간대가 UTC면 `0 20 * * *` |
 
 - Environment: `VAULT_ADDR`(Environment variable), `VAULT_ROLE_ID`·`VAULT_SECRET_ID`(Secret). 전용 `backup_maintenance`
-  계열 AppRole과 같은 정책 묶음(inventory-base, asset-agents, rustfs-maintenance, openobserve-ingest)을 쓴다.
+  계열 AppRole과 같은 정책 묶음(inventory-base, asset-agents, rustfs-maintenance, openobserve-ingest, host-agents-roster)을 쓴다.
   평문 토큰은 넣지 않는다.
 - Survey variable(수동 실행 선택): `target_hosts`(비우면 전체 `all`), `backup_maintenance_read_subset`
   (`auto`/`always`/`never`), `backup_maintenance_mode`(`full`/`check`/`preview`). 예약 실행은 기본값(`all`, `auto`, `full`)을 쓴다.

@@ -137,6 +137,7 @@ RHEL에는 `/var/backups`가 없어 샌드박스(`ProtectSystem=strict`)가 읽�
 
 컨트롤러에서만 돌고 대상 호스트에는 접속하지 않는다(`connection: local`). 대상은 `target_hosts` ∩ 호스트별 `host_agents.enabled`
 (env > OpenBao Asset 문서 > 인벤토리, `HAG-005~006`)다. `target_hosts`를 비우면 `all`(enabled=true 호스트 전체)이다.
+`all`은 OpenBao의 Asset 목록에서 찾으므로 인벤토리에 호스트가 없어도 된다(AppRole에 `host-agents-roster` 정책 필요, `HAG-008`).
 호스트별 순서는 `restic check` → (매월 첫째 일요일 `Asia/Seoul` 달력 또는 `always`) `restic check --read-data-subset=10%` →
 모든 점검이 성공한 호스트만 `backup_maintenance_mode`에 따라 정리·미리 보기를 한다. `forget`/`prune`은 강제 `unlock` 없이
 `--retry-lock=30m`으로 다른 작업의 잠금을 기다린다.

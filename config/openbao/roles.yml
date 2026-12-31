@@ -17,3 +17,15 @@ roles:
     token_max_ttl: 7200
     secret_id_ttl: 15552000
     secret_id_num_uses: 0
+  backup_maintenance:
+    bound_cidr: 192.0.2.10
+    token_policies:
+      - inventory-base
+      - asset-agents
+      - rustfs-maintenance
+      - openobserve-ingest
+      - host-agents-roster
+    token_ttl: 1800
+    token_max_ttl: 7200
+    secret_id_ttl: 15552000
+    secret_id_num_uses: 0
