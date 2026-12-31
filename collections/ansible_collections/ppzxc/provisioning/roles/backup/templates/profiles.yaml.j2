@@ -34,6 +34,9 @@ global:
 {% if host_agents_inputs.backup_etcd_snapshots | default([]) | length > 0 %}
       - {{ ([backup_etcd_snapshot_script_path, backup_etcd_snapshot_dir] + host_agents_inputs.backup_etcd_snapshots) | map('quote') | join(' ') | to_json }}
 {% endif %}
+{% if host_agents_inputs.backup_openbao_snapshot_url | default('') | length > 0 %}
+      - {{ [backup_openbao_snapshot_script_path, backup_openbao_snapshot_dir, host_agents_inputs.backup_openbao_snapshot_url] | map('quote') | join(' ') | to_json }}
+{% endif %}
 {% for hook in host_agents_inputs.backup_pre_hooks %}
       - {{ hook | to_json }}
 {% endfor %}

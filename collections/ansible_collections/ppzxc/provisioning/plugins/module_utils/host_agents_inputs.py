@@ -16,6 +16,10 @@ from typing import Any
 from ansible_collections.ppzxc.provisioning.plugins.module_utils.openbao_required import openbao_required_gaps
 
 REQUIRED_KEYS = ("ingest_token", "rustfs_access_key", "rustfs_secret_key", "restic_password")
+OPENBAO_SNAPSHOT_KEYS = (
+    "openbao_snapshot_role_id",
+    "openbao_snapshot_secret_id",
+)  # agents.backup.openbao_snapshot이 있는 호스트에서만 필요하다
 OTEL_ONLY_KEYS = ("ingest_token",)  # 수집 단계(enable_otelcol)가 켜진 호스트에서만 필요하다
 LOG_STREAMS = ("security_logs", "system_logs", "app_logs")
 
@@ -25,6 +29,8 @@ _SERVICE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 # SQLite 스냅샷 대상: sqlite3 `.backup '<경로>'`와 셸 명령줄에 그대로 실려도 안전한 글자만 허용한다.
 _SQLITE_PATH = re.compile(r"^/[A-Za-z0-9._/@+:%-]+$")
 _CONTAINER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_HTTPS_ORIGIN = re.compile(r"https://[A-Za-z0-9.-]+(:[0-9]+)?")
+_UUID = re.compile(r"[0-9a-fA-F-]{36}")
 _BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
 _SECTIONS = (("backup_", "backup"), ("otel_", "otel"))
 
@@ -134,6 +140,25 @@ def _etcd_containers(value: Any, errors: list[str], kv_path: str) -> list[str]:
     return _dedupe(out)
 
 
+def _openbao_snapshot_url(value: Any, secrets: Any, errors: list[str], kv_path: str) -> str:
+    """``agents.backup.openbao_snapshot``의 url. 있으면 로그인 값(UUID)도 있어야 한다. 비밀 값은 메시지에 넣지 않는다."""
+    if value is None:
+        return ""
+    url = value.get("url") if isinstance(value, dict) else None
+    if not isinstance(url, str) or not _HTTPS_ORIGIN.fullmatch(url):
+        errors.append(
+            f"agents.backup.openbao_snapshot: url은 경로 없는 https://<호스트>[:포트]여야 합니다 (OpenBao {kv_path})"
+        )
+        return ""
+    sec = secrets if isinstance(secrets, dict) else {}
+    errors.extend(
+        f"agents.backup.openbao_snapshot에 필요한 UUID가 없거나 잘못됨: {key} (OpenBao secrets/assets/<ns>/agents)"
+        for key in OPENBAO_SNAPSHOT_KEYS
+        if not _UUID.fullmatch(str(sec.get(key) or ""))
+    )
+    return url
+
+
 def _flatten(agents: Any, secrets: Any) -> dict[str, Any]:
     """Asset 문서의 ``agents`` 절과 에이전트 비밀을 검증기가 읽는 평면 dict로 합친다(저장 형태 → 내부 키)."""
     flat: dict[str, Any] = {}
@@ -175,9 +200,9 @@ def shared_errors(doc: Any, name: str) -> list[str]:
 
 
 def secrets_of(secrets: Any) -> dict[str, Any]:
-    """필수 호스트별 비밀만(``no_log`` 태스크에서 부른다)."""
+    """에이전트가 쓰는 호스트별 비밀만(``no_log`` 태스크에서 부른다)."""
     sec = secrets if isinstance(secrets, dict) else {}
-    return {key: sec[key] for key in REQUIRED_KEYS if not _is_blank(sec.get(key))}
+    return {key: sec[key] for key in REQUIRED_KEYS + OPENBAO_SNAPSHOT_KEYS if not _is_blank(sec.get(key))}
 
 
 def openbao_gaps(docs: Mapping[str, Any], required: Mapping[str, Any]) -> list[str]:
@@ -244,6 +269,7 @@ def resolve_inputs(  # noqa: PLR0912, PLR0917 - Jinja 필터 인자는 위치 �
     pre_hooks = _string_list(kv.get("backup_pre_hooks"), _label("backup_pre_hooks"), errors)
     sqlite_snapshots = _sqlite_snapshot_paths(kv.get("backup_sqlite_snapshots"), errors, kv_path)
     etcd_snapshots = _etcd_containers(kv.get("backup_etcd_snapshots"), errors, kv_path)
+    openbao_snapshot_url = _openbao_snapshot_url(kv.get("backup_openbao_snapshot"), secrets, errors, kv_path)
     backup_bucket = kv.get("backup_bucket")
     if _is_blank(backup_bucket):
         backup_bucket = ""
@@ -297,5 +323,6 @@ def resolve_inputs(  # noqa: PLR0912, PLR0917 - Jinja 필터 인자는 위치 �
         "backup_pre_hooks": pre_hooks,
         "backup_sqlite_snapshots": _dedupe(sqlite_snapshots),
         "backup_etcd_snapshots": etcd_snapshots,
+        "backup_openbao_snapshot_url": openbao_snapshot_url,
         "backup_bucket": backup_bucket,
     }
