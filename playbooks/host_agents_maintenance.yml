@@ -5,6 +5,7 @@
 # 대상 = target_hosts ∩ 호스트별 host_agents.enabled (env > OpenBao Asset 문서 > 인벤토리, HAG-005~006).
 #   target_hosts를 비우면 전체(enabled=true) 호스트가 대상이다. host_agents.yml과 같은 대상 규칙을 쓴다.
 #   쉼표·콜론·공백으로 구분한 호스트 이름, 인벤토리 그룹 이름, all을 받는다.
+#   all은 OpenBao의 Asset 목록에서 찾으므로 인벤토리는 비워 둔다(AppRole에 host-agents-roster 정책이 필요하다).
 # 실행 방식(backup_maintenance_mode):
 #   full(기본) = check → (첫째 일요일 KST) check --read-data-subset → 성공한 호스트만 forget --prune
 #   check      = 점검만. 저장소를 바꾸지 않는다
@@ -35,7 +36,6 @@
         _host_agents_roster: >-
           {{ lookup('ppzxc.provisioning.host_agents_roster', *_target_tokens,
                     openbao=true,
-                    list_assets=false,
                     groups=groups,
                     servers=groups['servers'] | default([]),
                     excluded=groups['host_agents_excluded'] | default([]),

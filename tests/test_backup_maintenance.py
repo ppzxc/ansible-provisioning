@@ -580,3 +580,28 @@ def test_maintenance_playbook_logs_in_once_for_all_hosts(tmp_path):
     assert bao.violations == []
     assert "secrets/assets/ns0002/agents" in out or "assets/ns0002" in out
     assert "ns0003" in out
+
+
+@pytest.mark.spec("BAK-087")
+def test_maintenance_targets_come_from_openbao_when_the_inventory_is_empty(tmp_path):
+    from openbao_fake import FakeOpenBao
+
+    (tmp_path / "inv.yml").write_text(yaml.safe_dump({"all": {"hosts": {}}}))
+    with FakeOpenBao.with_schemas(approle=True) as bao:
+        for name, enabled in (("ns0002", True), ("ns0003", False)):
+            bao.set("inventory", f"assets/{name}", {"description": "Fake", "host_agents": {"enabled": enabled}})
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("VAULT_", "OPENBAO_"))}
+        env.update(VAULT_ADDR=bao.url, VAULT_ROLE_ID="rid", VAULT_SECRET_ID="sid")
+        res = subprocess.run(
+            ["ansible-playbook", "-i", str(tmp_path / "inv.yml"), str(ENTRY)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            cwd=ROOT_DIR,
+            timeout=300,
+            env=env,
+        )
+    out = res.stdout + res.stderr
+    # 비밀 문서가 없어 실행은 실패한다. 여기서는 대상만 본다: 켠 호스트의 비밀만 읽으려 한다.
+    secrets = {r.doc for r in bao.requests if r.mount == "secrets" and (r.doc or "").startswith("assets/")}
+    assert secrets == {"assets/ns0002/agents"}, out
