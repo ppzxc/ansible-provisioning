@@ -41,6 +41,9 @@ restic은 단일 파일 `.bz2` 릴리스(`_deliver_format: bz2`), resticprofile�
 
 호스트별 입력(Asset 문서 `agents.backup`): `extra_paths`, `exclude_paths`(필수 경로 제외 불가), `pre_hooks`, `sqlite_snapshots`. 시크릿(`restic_password`, RustFS 키)은 OpenBao Secret 문서에서 읽고 `no_log`다.
 
+`extra_paths`에는 `/data/*/config` 같은 glob을 쓸 수 있다. 프로파일에 그대로 들어가고 resticprofile이 백업할 때마다 펼치므로, 배포 뒤에 만든 디렉터리도 재배포 없이 다음 백업에 들어간다.
+맞는 디렉터리가 없어도 필수 경로가 있어 백업은 성공한다. 경로는 심볼릭 링크를 거치지 않는 실제 경로로 적는다.
+
 ### SQLite 스냅샷
 
 입력 `backup_sqlite_snapshots`(SQLite 파일 절대 경로 목록)가 있는 호스트만 해당한다. 백업 직전(`run-before`, 시작 이벤트 다음·`pre_hooks` 앞)에 스크립트가 각 파일을 sqlite3 online backup으로

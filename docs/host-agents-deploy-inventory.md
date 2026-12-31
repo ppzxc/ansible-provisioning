@@ -67,7 +67,7 @@ modern 경로의 `otelcol` 계정은 `CAP_DAC_READ_SEARCH`만 갖고 `NoNewPrivi
 |---|---|
 | 필수(제외 불가, ISMS 2.9.3) | `/etc`, `/var/spool/cron`, `/usr/local/bin`, `/usr/local/etc`, `/usr/local/sbin` |
 | 있으면 포함 | `/opt/services` |
-| 호스트별 추가 | Asset 문서 `agents.backup.extra_paths`(절대 경로) |
+| 호스트별 추가 | Asset 문서 `agents.backup.extra_paths`(절대 경로, `/data/*/config` 같은 glob 가능) |
 | 제외 | `/home/*/.cache`, `**/node_modules`, `*.tmp`, `*.swp`, `/etc/restic/password`, `CACHEDIR.TAG` 디렉터리 |
 
 - repo는 호스트별 RustFS 버킷 루트(`backup-prod-<호스트 이름>`)이고 첫 설치 때만 초기화한다.
