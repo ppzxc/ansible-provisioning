@@ -75,6 +75,18 @@
         that: st['/var/lib/molecule-restic-repo/config'].exists
         quiet: true
 
+    - name: Create a service config directory after the deployment
+      ansible.builtin.file:
+        path: /data/late/config
+        state: directory
+        mode: "0755"
+
+    - name: Put a file in the late config directory
+      ansible.builtin.copy:
+        dest: /data/late/config/app.conf
+        content: "late\n"
+        mode: "0600"
+
     - name: "[VERIFY-BAK-026] A backup run writes a snapshot and one successful result line"
       ansible.builtin.shell: |
         set -a; . /etc/restic/env; set +a
@@ -89,3 +101,11 @@
       ansible.builtin.assert:
         that: "'\"success\":true' in _backup.stdout | replace(' ', '')"
         quiet: true
+
+    - name: "[VERIFY-BAK-012] A /data/<service>/config created after the deployment is in the next backup without a redeploy"
+      ansible.builtin.shell: |
+        set -a; . /etc/restic/env; set +a
+        /usr/local/bin/resticprofile -f yaml -c /etc/restic/profiles.yaml -n default ls latest
+      register: _latest
+      changed_when: false
+      failed_when: _latest.rc != 0 or '/data/late/config/app.conf' not in _latest.stdout_lines

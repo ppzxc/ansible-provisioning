@@ -193,5 +193,9 @@ def test_empty_shared_secret_is_an_error(shared):
     assert res["errors"] == ["공유 설정 누락 또는 url 없음: inventory/services/rustfs"]
 
 
+def test_a_glob_in_extra_paths_reaches_the_backup_sources_unexpanded():
+    assert _resolve(backup_extra_paths=["/data/*/config"])["backup_paths"] == MANDATORY + ["/data/*/config"]
+
+
 def test_json_encoded_string_lists_are_accepted():
     assert _resolve(backup_extra_paths='["/data"]')["backup_paths"] == MANDATORY + ["/data"]

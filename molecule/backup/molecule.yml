@@ -28,7 +28,7 @@ provisioner:
         enable_otelcol: false
         # 입력 출처는 로컬 인벤토리 변수(OpenBao 없음). 값은 모두 가명이다. 수집 단계를 꺼서 수집 토큰은 없다.
         host_agents_local_docs:
-          "inventory/assets/+": {description: Fake host}
+          "inventory/assets/+": {description: Fake host, agents: {backup: {extra_paths: ["/data/*/config"]}}}
           "secrets/assets/+/agents":
             rustfs_access_key: fake-access-0004
             rustfs_secret_key: fake-secret-0005
