@@ -96,7 +96,8 @@
         backup_sources: >-
           {{ (host_agents_inputs.backup_paths
               + (_backup_conditional.results | selectattr('stat.exists') | map(attribute='item') | list)
-              + ([backup_sqlite_snapshot_dir] if (host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0) else [])) | unique | list }}
+              + ([backup_sqlite_snapshot_dir] if (host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0) else [])
+              + ([backup_etcd_snapshot_dir] if (host_agents_inputs.backup_etcd_snapshots | default([]) | length > 0) else [])) | unique | list }}
         backup_excludes: "{{ (backup_standard_excludes + host_agents_inputs.backup_exclude_paths) | unique | list }}"
         backup_schedule_offset: "{{ backup_schedule_window_minutes | int | random(seed=inventory_hostname) }}"
         backup_use_cron: >-
@@ -125,6 +126,18 @@
       when:
         - host_agents_os_path == 'modern'
         - host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
+
+    # etcd 스냅샷(#45): 컨테이너 이름이 틀리면 백업 파일을 쓰기 전에 멈춘다(매일 백업이 실패하는 것을 막는다).
+    - name: "[BAK-033] Fail before the backup files are written when an etcd container in backup_etcd_snapshots is not running (read-only probe)"
+      ansible.builtin.shell: |
+        [ "$(docker inspect --type container -f '{{ '{{.State.Running}}' }}' {{ item | quote }})" = true ] || {
+          echo "{{ inventory_hostname }}: agents.backup.etcd_snapshots의 컨테이너가 실행 중이 아니거나 docker가 없습니다: "{{ item | quote }} >&2
+          exit 1
+        }
+      loop: "{{ host_agents_inputs.backup_etcd_snapshots | default([]) }}"
+      changed_when: false
+      check_mode: false
+      when: host_agents_os_path == 'modern'
 
     - name: "Deploy backup files (modern path)"
       when: host_agents_os_path == 'modern'
@@ -211,6 +224,24 @@
             group: root
             mode: '0700'
           when: host_agents_inputs.backup_sqlite_snapshots | default([]) | length > 0
+
+        - name: "[BAK-034] Deploy the etcd snapshot script (POSIX sh, run-before hook)"
+          ansible.builtin.copy:
+            src: host-agents-etcd-snapshot.sh
+            dest: "{{ backup_etcd_snapshot_script_path }}"
+            owner: root
+            group: root
+            mode: '0755'
+          when: host_agents_inputs.backup_etcd_snapshots | default([]) | length > 0
+
+        - name: "[BAK-035] Ensure the etcd snapshot directory exists (0700; also creates /var/backups on hosts that lack it)"
+          ansible.builtin.file:
+            path: "{{ backup_etcd_snapshot_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: '0700'
+          when: host_agents_inputs.backup_etcd_snapshots | default([]) | length > 0
 
         # 새 resticprofile 바이너리로 렌더링본을 검증한 뒤에만 설정이 교체된다(실패 시 기존 설정 불변).
         - name: "[BAK-024] Deploy resticprofile profile (validated with resticprofile show)"

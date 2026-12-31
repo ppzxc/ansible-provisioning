@@ -22,5 +22,7 @@ agents:
       - /srv/fake/cache
     sqlite_snapshots:
       - path: /srv/fake/app.db
+    etcd_snapshots:
+      - container: etcd-1
   otel:
     tcpcheck_enabled: true

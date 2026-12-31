@@ -66,6 +66,10 @@ backup_standard_excludes:
 backup_sqlite_snapshot_script_path: /usr/local/sbin/host-agents-sqlite-snapshot
 backup_sqlite_snapshot_dir: /var/backups/host-agents-sqlite
 
+# 백업 전 etcd 스냅샷(#45). 호스트별 입력 backup_etcd_snapshots(etcd 컨테이너 이름 목록, Asset 문서의 agents.backup.etcd_snapshots)가 있을 때만 쓰인다.
+backup_etcd_snapshot_script_path: /usr/local/sbin/host-agents-etcd-snapshot
+backup_etcd_snapshot_dir: /var/backups/host-agents-etcd
+
 # 존재할 때만 포함하는 조건부 표준 경로
 backup_conditional_paths:
   - /opt/services
